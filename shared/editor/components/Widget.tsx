@@ -31,11 +31,14 @@ export default function Widget(props: Props) {
     ? "ProseMirror-selectednode widget"
     : "widget";
 
+  const titleAttr = typeof props.title === "string" ? props.title : undefined;
+
   return (
     <Wrapper
       className={className}
       target="_blank"
       href={sanitizeUrl(props.href)}
+      title={titleAttr}
       rel="noreferrer nofollow"
       onDoubleClick={props.onDoubleClick}
       onMouseDown={props.onMouseDown}
@@ -43,7 +46,7 @@ export default function Widget(props: Props) {
     >
       {props.icon}
       <Preview>
-        <Title>{props.title}</Title>
+        <Title title={titleAttr}>{props.title}</Title>
         <Subtitle>{props.context}</Subtitle>
         <Children>{props.children}</Children>
       </Preview>
@@ -54,6 +57,7 @@ export default function Widget(props: Props) {
 const Children = styled.div`
   margin-left: auto;
   height: 20px;
+  flex-shrink: 0;
   opacity: 0;
 
   &:hover {
@@ -65,6 +69,7 @@ export const Title = styled.strong`
   font-weight: 500;
   font-size: 14px;
   line-height: 28px;
+  min-width: 0;
   text-overflow: ellipsis;
   overflow: hidden;
   white-space: nowrap;
@@ -77,6 +82,8 @@ export const Preview = styled(Flex).attrs({
   align: "center",
 })`
   flex-grow: 1;
+  min-width: 0;
+  overflow: hidden;
   color: ${s("textTertiary")};
 `;
 

@@ -2340,6 +2340,14 @@ table {
     font-weight: normal;
     border-left: 1px solid ${props.theme.divider};
     border-top: 1px solid ${props.theme.divider};
+
+    // Allow attachment widgets inside table cells to shrink below their
+    // filename's intrinsic width so columns can be resized freely.
+    .widget {
+      width: 0;
+      min-width: 100%;
+      max-width: 100%;
+    }
   }
 
   th {

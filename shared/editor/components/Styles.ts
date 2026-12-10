@@ -2820,6 +2820,26 @@ table .${EditorStyleHelper.table} > .${EditorStyleHelper.tableScrollable} > tabl
     background-color: ${props.theme.text};
   }
 
+  &.sort-asc::before {
+    mask: url("data:image/svg+xml;base64,${btoa(
+      '<svg width="24" height="24" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M12 5l6 7h-4v7h-4v-7H6l6-7z"/></svg>'
+    )}") center / contain no-repeat;
+  }
+
+  &.sort-desc::before {
+    mask: url("data:image/svg+xml;base64,${btoa(
+      '<svg width="24" height="24" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M12 19l-6-7h4V5h4v7h4l-6 7z"/></svg>'
+    )}") center / contain no-repeat;
+  }
+
+  &.sort-color::before {
+    mask: none;
+    inset: 4px;
+    border-radius: 50%;
+    background-color: var(--sort-color, transparent);
+    border: 1.5px solid ${props.theme.textSecondary};
+  }
+
   &.active,
   &.expanded,
   &:focus-visible {
@@ -2837,10 +2857,19 @@ th:hover > .${EditorStyleHelper.tableFilterButton} {
   pointer-events: auto;
 }
 
-// Without hover, readers have no column menu to filter from.
+// In view mode, clicking any header cell opens the sort & filter menu.
 ${
   props.readOnly
     ? `
+th:has(> .${EditorStyleHelper.tableFilterButton}) {
+  cursor: var(--pointer);
+  user-select: none;
+
+  &:hover {
+    background: ${props.theme.listItemHoverBackground};
+  }
+}
+
 @media (hover: none) {
   .${EditorStyleHelper.tableFilterButton} {
     opacity: 1;

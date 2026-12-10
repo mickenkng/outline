@@ -6,22 +6,33 @@ import * as React from "react";
 import { useTranslation } from "react-i18next";
 import styled from "styled-components";
 import {
+  getTableColumnColors,
   getTableColumnValues,
+  isColorOperator,
   isListOperator,
   isTableFilterActive,
   isTextOperator,
+  NO_CELL_COLOR,
+  normalizeCellColor,
   parseTableFilterOperator,
   parseTableFilters,
   toFilterKey,
 } from "@shared/editor/lib/tableFilter";
+import TableCell from "@shared/editor/nodes/TableCell";
 import {
   closeTableFilterMenu,
   setLocalTableFilters,
+  setLocalTableSort,
   tableFilterPluginKey,
   type TableFilterTarget,
 } from "@shared/editor/plugins/TableFilterPlugin";
 import { EditorStyleHelper } from "@shared/editor/styles/EditorStyleHelper";
-import { TableFilterOperator, type TableFilter } from "@shared/editor/types";
+import {
+  TableFilterOperator,
+  TableSortDirection,
+  type TableFilter,
+  type TableSort,
+} from "@shared/editor/types";
 import { s } from "@shared/styles";
 import ButtonSmall from "~/components/ButtonSmall";
 import Flex from "~/components/Flex";
@@ -206,6 +217,13 @@ const TableFilterForm = observer(function TableFilterForm({
       tableFilterPluginKey.getState(editor.editorState)?.local.get(target.pos),
     [editor, target.pos]
   );
+  const localSort = useComputed(
+    () =>
+      tableFilterPluginKey
+        .getState(editor.editorState)
+        ?.localSort.get(target.pos) ?? null,
+    [editor, target.pos]
+  );
   const summary = useComputed(
     () =>
       tableFilterPluginKey
@@ -218,10 +236,18 @@ const TableFilterForm = observer(function TableFilterForm({
     () => (table ? getTableColumnValues(table, target.column) : []),
     [table, target.column]
   );
+  const columnColors = React.useMemo(
+    () => (table ? getTableColumnColors(table, target.column) : []),
+    [table, target.column]
+  );
 
   if (!table) {
     return null;
   }
+
+  const isReadOnly = !view.editable;
+  const activeColumnSort =
+    localSort?.column === target.column ? localSort : null;
 
   const filters = local ?? parseTableFilters(table.attrs.filters);
   const filter: TableFilter = filters.find(
@@ -232,7 +258,9 @@ const TableFilterForm = observer(function TableFilterForm({
     values: [],
   };
   const selected = new Set(filter.values.map(toFilterKey));
+  const selectedColors = new Set(filter.values.map(normalizeCellColor));
   const found = new Set(columnValues.map(toFilterKey));
+  const foundColors = new Set(columnColors.map(normalizeCellColor));
 
   // Chosen values that no rows have any more are kept, so that they can be
   // removed.
@@ -240,15 +268,23 @@ const TableFilterForm = observer(function TableFilterForm({
     ...columnValues,
     ...filter.values.filter((value) => !found.has(toFilterKey(value))),
   ];
+  const colors = [
+    ...columnColors,
+    ...filter.values
+      .map(normalizeCellColor)
+      .filter((color) => !foundColors.has(color)),
+  ];
   const normalizedQuery = toFilterKey(query);
   const matchingValues = normalizedQuery
     ? values.filter((value) => toFilterKey(value).includes(normalizedQuery))
     : values;
   const visibleValues = matchingValues.slice(0, MaxShownValues);
-  const canClear = filters.some(
+  const hasColumnFilter = filters.some(
     (f) => f.column === target.column && isTableFilterActive(f)
   );
+  const canClear = hasColumnFilter || !!activeColumnSort;
   const hasValues = isListOperator(filter.operator);
+  const hasColors = isColorOperator(filter.operator);
   const hasText = isTextOperator(filter.operator);
 
   const update = (next: TableFilter | undefined) => {
@@ -262,17 +298,45 @@ const TableFilterForm = observer(function TableFilterForm({
     );
   };
 
+  const updateSort = (next: TableSort | null) => {
+    view.dispatch(setLocalTableSort(view.state.tr, target.pos, next));
+  };
+
+  const handleSortDirection = (direction: TableSortDirection) => {
+    if (activeColumnSort?.direction === direction) {
+      updateSort(null);
+      return;
+    }
+    updateSort({ column: target.column, direction });
+  };
+
+  const handleSortByColor = (color: string) => {
+    if (
+      activeColumnSort?.direction === TableSortDirection.Color &&
+      normalizeCellColor(activeColumnSort.color) === normalizeCellColor(color)
+    ) {
+      updateSort(null);
+      return;
+    }
+    updateSort({
+      column: target.column,
+      direction: TableSortDirection.Color,
+      color,
+    });
+  };
+
   const handleOperatorChange = (value: string) => {
     const operator = parseTableFilterOperator(value);
     if (!operator) {
       return;
     }
 
-    // A list of values and a text are not the same, so a change between the
-    // two starts again with nothing.
+    // A list of values, a list of colors, and a text are not the same, so a
+    // change between kinds starts again with nothing.
     focusTextOnClose.current = isTextOperator(operator);
     const isSameKind =
       isListOperator(operator) === isListOperator(filter.operator) &&
+      isColorOperator(operator) === isColorOperator(filter.operator) &&
       isTextOperator(operator) === isTextOperator(filter.operator);
     // Leaving a text condition drops text that is not yet applied, and a new
     // text field starts without it.
@@ -291,6 +355,16 @@ const TableFilterForm = observer(function TableFilterForm({
       values: checked
         ? [...filter.values, value]
         : filter.values.filter((v) => toFilterKey(v) !== key),
+    });
+  };
+
+  const handleColorChange = (color: string, checked: boolean) => {
+    const key = normalizeCellColor(color);
+    update({
+      ...filter,
+      values: checked
+        ? [...filter.values, key]
+        : filter.values.filter((v) => normalizeCellColor(v) !== key),
     });
   };
 
@@ -313,7 +387,15 @@ const TableFilterForm = observer(function TableFilterForm({
 
   const handleClear = () => {
     discardText.current = true;
-    update(undefined);
+    let tr = view.state.tr;
+    if (hasColumnFilter) {
+      const others = filters.filter((f) => f.column !== target.column);
+      tr = setLocalTableFilters(tr, target.pos, others);
+    }
+    if (activeColumnSort) {
+      tr = setLocalTableSort(tr, target.pos, null);
+    }
+    view.dispatch(tr);
   };
 
   const options: Option[] = [
@@ -335,10 +417,78 @@ const TableFilterForm = observer(function TableFilterForm({
       label: t("Is not empty"),
       value: TableFilterOperator.IsNotEmpty,
     },
+    ...(columnColors.length > 0 || hasColors
+      ? [
+          {
+            type: "item" as const,
+            label: t("Cell color is"),
+            value: TableFilterOperator.ColorIs,
+          },
+          {
+            type: "item" as const,
+            label: t("Cell color is not"),
+            value: TableFilterOperator.ColorIsNot,
+          },
+        ]
+      : []),
   ];
 
   return (
     <Flex column gap={12}>
+      {isReadOnly && (
+        <>
+          <Flex column gap={6}>
+            <SectionLabel>{t("Sort")}</SectionLabel>
+            <Flex gap={6}>
+              <SortButton
+                type="button"
+                $active={activeColumnSort?.direction === TableSortDirection.Asc}
+                onClick={() => handleSortDirection(TableSortDirection.Asc)}
+              >
+                {t("Sort A → Z")}
+              </SortButton>
+              <SortButton
+                type="button"
+                $active={
+                  activeColumnSort?.direction === TableSortDirection.Desc
+                }
+                onClick={() => handleSortDirection(TableSortDirection.Desc)}
+              >
+                {t("Sort Z → A")}
+              </SortButton>
+            </Flex>
+            {columnColors.length > 0 && (
+              <Flex column gap={4}>
+                <Text type="tertiary" size="small">
+                  {t("Sort by color")}
+                </Text>
+                <ColorSwatchRow>
+                  {columnColors.map((color) => {
+                    const isSelected =
+                      activeColumnSort?.direction ===
+                        TableSortDirection.Color &&
+                      normalizeCellColor(activeColumnSort.color) === color;
+                    const label = getColorLabel(color, t);
+                    return (
+                      <ColorSwatchButton
+                        key={color || "none"}
+                        type="button"
+                        title={label}
+                        aria-label={t("Sort by {{ color }}", { color: label })}
+                        aria-pressed={isSelected}
+                        $color={color}
+                        $active={isSelected}
+                        onClick={() => handleSortByColor(color)}
+                      />
+                    );
+                  })}
+                </ColorSwatchRow>
+              </Flex>
+            )}
+          </Flex>
+          <Divider />
+        </>
+      )}
       <InputSelect
         label={t("Condition")}
         labelHidden
@@ -355,6 +505,24 @@ const TableFilterForm = observer(function TableFilterForm({
           discard={discardText}
         />
       )}
+      {hasColors &&
+        (colors.length ? (
+          <ValueList role="group" aria-label={t("Cell colors")}>
+            {colors.map((color) => (
+              <ColorOption
+                key={color || "none"}
+                color={color}
+                label={getColorLabel(color, t)}
+                checked={selectedColors.has(color)}
+                onChange={handleColorChange}
+              />
+            ))}
+          </ValueList>
+        ) : (
+          <Text type="secondary" size="small">
+            {t("This column has no cell colors")}
+          </Text>
+        ))}
       {hasValues &&
         (values.length ? (
           <>
@@ -506,6 +674,58 @@ function ValueOption({ value, checked, onChange }: ValueOptionProps) {
   );
 }
 
+type ColorOptionProps = {
+  /** The normalized hex color, or empty string for no fill. */
+  color: string;
+  /** Human-readable color label. */
+  label: string;
+  /** Whether the color is selected. */
+  checked: boolean;
+  /** Called when the color is toggled. */
+  onChange: (color: string, checked: boolean) => void;
+};
+
+function ColorOption({ color, label, checked, onChange }: ColorOptionProps) {
+  const id = React.useId();
+  const handleChange = (next: boolean) => onChange(color, next);
+
+  return (
+    <ValueRow htmlFor={id}>
+      <ColorSwatchDot $color={color} aria-hidden="true" />
+      <ValueLabel>{label}</ValueLabel>
+      <Switch
+        id={id}
+        checked={checked}
+        onChange={handleChange}
+        width={26}
+        height={14}
+      />
+    </ValueRow>
+  );
+}
+
+/**
+ * Returns a human-readable label for a normalized cell background color,
+ * matching preset table cell color names when available.
+ *
+ * @param color the normalized hex color or empty string.
+ * @param translate the i18next translation function.
+ * @returns the color label.
+ */
+function getColorLabel(
+  color: string,
+  translate: (key: string) => string
+): string {
+  if (!color || color === NO_CELL_COLOR) {
+    return translate("No fill");
+  }
+  const normalized = normalizeCellColor(color);
+  const preset = TableCell.presetColors.find(
+    (item) => item.hex.toLowerCase() === normalized
+  );
+  return preset ? preset.name : normalized.toUpperCase();
+}
+
 /**
  * Get the element of the header cell of a table column.
  *
@@ -530,6 +750,73 @@ function getHeaderCell(
   const dom = view.nodeDOM(target.pos + 1 + map.map[target.column]);
   return dom instanceof HTMLElement ? dom : null;
 }
+
+const SectionLabel = styled.span`
+  font-size: 12px;
+  font-weight: 600;
+  color: ${s("textTertiary")};
+`;
+
+const SortButton = styled.button<{ $active: boolean }>`
+  flex: 1;
+  padding: 5px 8px;
+  border-radius: 4px;
+  border: 1px solid
+    ${(props) => (props.$active ? props.theme.accent : props.theme.divider)};
+  background: ${(props) =>
+    props.$active ? props.theme.accent : props.theme.backgroundSecondary};
+  color: ${(props) =>
+    props.$active ? props.theme.accentText : props.theme.text};
+  font-size: 13px;
+  font-weight: 500;
+  cursor: var(--pointer);
+  transition:
+    background 100ms ease,
+    border-color 100ms ease;
+
+  &:hover {
+    border-color: ${(props) =>
+      props.$active ? props.theme.accent : props.theme.textTertiary};
+  }
+`;
+
+const ColorSwatchRow = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+`;
+
+const ColorSwatchButton = styled.button<{ $color: string; $active: boolean }>`
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  cursor: var(--pointer);
+  background: ${(props) => props.$color || "transparent"};
+  border: 2px solid
+    ${(props) => (props.$active ? props.theme.accent : props.theme.divider)};
+  box-shadow: ${(props) =>
+    props.$active ? `0 0 0 1px ${props.theme.accent}` : "none"};
+
+  &:hover {
+    border-color: ${s("text")};
+  }
+`;
+
+const ColorSwatchDot = styled.span<{ $color: string }>`
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: ${(props) => props.$color || "transparent"};
+  border: 1px solid ${s("divider")};
+`;
+
+const Divider = styled.hr`
+  border: 0;
+  border-top: 1px solid ${s("divider")};
+  margin: 0 -12px;
+`;
 
 const ValueList = styled.div`
   display: flex;

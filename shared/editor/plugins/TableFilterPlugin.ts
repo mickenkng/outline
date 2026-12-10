@@ -3,11 +3,13 @@ import type { Node } from "prosemirror-model";
 import type { EditorState, Transaction } from "prosemirror-state";
 import { Plugin, PluginKey } from "prosemirror-state";
 import { findTable, TableMap } from "prosemirror-tables";
-import { Decoration, DecorationSet } from "prosemirror-view";
+import { Decoration, DecorationSet, type EditorView } from "prosemirror-view";
+import { getEventTargetElement } from "../lib/eventTarget";
 import { isRemoteTransaction } from "../lib/multiplayer";
 import { cellWidget } from "../lib/table";
 import {
   getHiddenTableRows,
+  getSortedTableRows,
   getTableHeaders,
   isEqualTableFilters,
   isTableFilterActive,
@@ -21,12 +23,14 @@ import { isInlineTransaction } from "../queries/isInlineTransaction";
 import { hasTableRole } from "../queries/table";
 import { EditorStyleHelper } from "../styles/EditorStyleHelper";
 import { cn } from "../styles/utils";
-import type { TableFilter } from "../types";
+import { TableSortDirection, type TableFilter, type TableSort } from "../types";
 
-/** A summary of the filters on a table that has filters. */
+/** A summary of the filters and sort on a table. */
 interface TableFilterSummary {
   /** The filters in effect for the current reader. */
   filters: TableFilter[];
+  /** The local sort in effect for the current reader, if any. */
+  sort: TableSort | null;
   /** Whether the current reader changed the filters from the saved filters. */
   isModified: boolean;
   /** The number of rows shown, not including the header row. */
@@ -47,18 +51,21 @@ export interface TableFilterTarget {
 interface TableFilterPluginState {
   /** Filters set by the current reader, by table position. */
   local: ReadonlyMap<number, TableFilter[]>;
-  /** Summaries of the tables that have filters, by table position. */
+  /** Sort rules set by the current reader, by table position. */
+  localSort: ReadonlyMap<number, TableSort>;
+  /** Summaries of the tables that have filters or sort, by table position. */
   summaries: ReadonlyMap<number, TableFilterSummary>;
-  /** The column whose filter menu is open. */
+  /** The column whose filter/sort menu is open. */
   open: TableFilterTarget | null;
-  /** The position of the table whose filters the reader changed last. */
+  /** The position of the table whose filters or sort the reader changed last. */
   changed: number | null;
-  /** The decorations that hide rows and show filter controls. */
+  /** The decorations that hide rows and show filter/sort controls. */
   decorations: DecorationSet;
 }
 
 type TableFilterAction =
   | { type: "set"; pos: number; filters?: TableFilter[] }
+  | { type: "setSort"; pos: number; sort: TableSort | null }
   | {
       type: "remap";
       pos: number;
@@ -73,6 +80,8 @@ interface BuildContext {
   selectionRows: ReadonlySet<number>;
   /** The filters of the current reader. */
   local: ReadonlyMap<number, TableFilter[]>;
+  /** The sort rules of the current reader. */
+  localSort: ReadonlyMap<number, TableSort>;
   /** The column whose filter menu is open. */
   open: TableFilterTarget | null;
   /** The list to add decorations to. */
@@ -101,6 +110,23 @@ export function setLocalTableFilters(
   filters: TableFilter[]
 ): Transaction {
   return setAction(tr, { type: "set", pos, filters });
+}
+
+/**
+ * Set or clear the local sort of a table for the current reader only. The
+ * document does not change.
+ *
+ * @param tr the transaction.
+ * @param pos the position of the table.
+ * @param sort the sort rule, or null to restore original row order.
+ * @returns the transaction.
+ */
+export function setLocalTableSort(
+  tr: Transaction,
+  pos: number,
+  sort: TableSort | null
+): Transaction {
+  return setAction(tr, { type: "setSort", pos, sort });
 }
 
 /**
@@ -199,6 +225,7 @@ export class TableFilterPlugin extends Plugin<TableFilterPluginState> {
           const context: BuildContext = {
             selectionRows: getSelectionRows(state),
             local: new Map(),
+            localSort: new Map(),
             open: null,
             decorations: [],
             summaries: new Map(),
@@ -207,6 +234,7 @@ export class TableFilterPlugin extends Plugin<TableFilterPluginState> {
 
           return {
             local: context.local,
+            localSort: context.localSort,
             summaries: context.summaries,
             open: null,
             changed: null,
@@ -219,6 +247,81 @@ export class TableFilterPlugin extends Plugin<TableFilterPluginState> {
         decorations(state) {
           return this.getState(state)?.decorations;
         },
+        handleDOMEvents: {
+          click(view, event) {
+            // In view mode, clicking anywhere on a table header cell opens the
+            // Excel-like sort & filter menu for that column.
+            if (view.editable) {
+              return false;
+            }
+
+            const target = getEventTargetElement(event);
+            if (
+              !target ||
+              target.closest("a, button, input, select, textarea")
+            ) {
+              return false;
+            }
+
+            const headerCell = target.closest("th");
+            if (!headerCell) {
+              return false;
+            }
+
+            let cellPos: number;
+            try {
+              cellPos = view.posAtDOM(headerCell, 0);
+            } catch {
+              return false;
+            }
+
+            const resolved = view.state.doc.resolve(cellPos);
+            const table = findTable(resolved);
+            if (!table || !isTableFilterable(table.node)) {
+              return false;
+            }
+
+            const map = TableMap.get(table.node);
+            const tableStart = table.pos + 1;
+            let column = -1;
+            for (let col = 0; col < map.width; col++) {
+              const headerStart = tableStart + map.map[col];
+              const headerNode = table.node.nodeAt(map.map[col]);
+              if (
+                headerNode &&
+                cellPos >= headerStart &&
+                cellPos < headerStart + headerNode.nodeSize
+              ) {
+                column = col;
+                break;
+              }
+            }
+
+            if (column === -1) {
+              return false;
+            }
+
+            event.preventDefault();
+            const { open } = tableFilterPluginKey.getState(view.state) ?? {};
+            view.dispatch(
+              open?.pos === table.pos && open.column === column
+                ? closeTableFilterMenu(view.state.tr)
+                : openTableFilterMenu(view.state.tr, {
+                    pos: table.pos,
+                    column,
+                  })
+            );
+            return true;
+          },
+        },
+      },
+      view(editorView) {
+        syncSortedTablesInDOM(editorView);
+        return {
+          update(view) {
+            syncSortedTablesInDOM(view);
+          },
+        };
       },
     });
   }
@@ -254,7 +357,7 @@ function apply(
     return prev;
   }
 
-  let { local, summaries, open, changed, decorations } = prev;
+  let { local, localSort, summaries, open, changed, decorations } = prev;
   let rebuildAll = false;
 
   // The positions of the tables to build again.
@@ -294,6 +397,22 @@ function apply(
         );
       });
       local = next;
+    }
+
+    if (localSort.size) {
+      const next = new Map<number, TableSort>();
+      localSort.forEach((sort, pos) => {
+        const mapped = mapPos(pos);
+        if (mapped === undefined) {
+          return;
+        }
+        const mapColumn = mapColumns(pos, mapped);
+        const column = mapColumn ? mapColumn(sort.column) : sort.column;
+        if (column !== undefined) {
+          next.set(mapped, { ...sort, column });
+        }
+      });
+      localSort = next;
     }
 
     if (open) {
@@ -338,6 +457,18 @@ function apply(
         stale.add(action.pos);
         break;
       }
+      case "setSort": {
+        const next = new Map(localSort);
+        if (action.sort) {
+          next.set(action.pos, action.sort);
+        } else {
+          next.delete(action.pos);
+        }
+        localSort = next;
+        changed = action.pos;
+        stale.add(action.pos);
+        break;
+      }
       case "remap": {
         const filters = local.get(action.pos);
         if (filters) {
@@ -345,6 +476,17 @@ function apply(
             action.pos,
             remapTableFilters(filters, action.mapColumn)
           );
+        }
+        const sort = localSort.get(action.pos);
+        if (sort) {
+          const column = action.mapColumn(sort.column);
+          const nextSort = new Map(localSort);
+          if (column === undefined) {
+            nextSort.delete(action.pos);
+          } else {
+            nextSort.set(action.pos, { ...sort, column });
+          }
+          localSort = nextSort;
         }
         if (open?.pos === action.pos) {
           const column = action.mapColumn(open.column);
@@ -388,12 +530,13 @@ function apply(
   }
 
   if (!rebuildAll && !stale.size) {
-    return { local, summaries, open, changed, decorations };
+    return { local, localSort, summaries, open, changed, decorations };
   }
 
   const context: BuildContext = {
     selectionRows: getSelectionRows(state),
     local,
+    localSort,
     open,
     decorations: [],
     summaries: new Map(),
@@ -403,6 +546,7 @@ function apply(
     buildTables(state.doc, 0, context);
     return {
       local,
+      localSort,
       summaries: context.summaries,
       open,
       changed,
@@ -429,7 +573,7 @@ function apply(
     summaries = context.summaries;
   }
 
-  return { local, summaries, open, changed, decorations };
+  return { local, localSort, summaries, open, changed, decorations };
 }
 
 /**
@@ -454,7 +598,8 @@ function buildTable(node: Node, pos: number, context: BuildContext) {
     return;
   }
 
-  const { selectionRows, local, open, decorations, summaries } = context;
+  const { selectionRows, local, localSort, open, decorations, summaries } =
+    context;
   const map = TableMap.get(node);
   const tableStart = pos + 1;
   const saved = parseTableFilters(node.attrs.filters);
@@ -462,6 +607,8 @@ function buildTable(node: Node, pos: number, context: BuildContext) {
   const filters = (localFilters ?? saved).filter(
     (filter) => filter.column < map.width
   );
+  const rawSort = localSort.get(pos) ?? null;
+  const sort = rawSort && rawSort.column < map.width ? rawSort : null;
   const activeColumns = new Set(
     filters.filter(isTableFilterActive).map((filter) => filter.column)
   );
@@ -471,17 +618,19 @@ function buildTable(node: Node, pos: number, context: BuildContext) {
     if (column > 0 && map.map[column - 1] === map.map[column]) {
       continue;
     }
+    const columnSort = sort?.column === column ? sort : null;
     decorations.push(
       buildFilterButton(
         tableStart + map.map[column],
         column,
         activeColumns.has(column),
-        open?.pos === pos && open.column === column
+        open?.pos === pos && open.column === column,
+        columnSort
       )
     );
   }
 
-  if (!saved.length && !localFilters) {
+  if (!saved.length && !localFilters && !sort) {
     return;
   }
 
@@ -493,22 +642,32 @@ function buildTable(node: Node, pos: number, context: BuildContext) {
     if (index === 0) {
       return;
     }
-    if (hidden.has(index) && !selectionRows.has(rowPos)) {
+    const isHidden = hidden.has(index) && !selectionRows.has(rowPos);
+    const attrs: Record<string, string> = {};
+    if (sort) {
+      attrs["data-row-index"] = String(index);
+    }
+    if (isHidden) {
+      attrs.class = EditorStyleHelper.tableRowFiltered;
+    }
+    if (Object.keys(attrs).length) {
       decorations.push(
         Decoration.node(
           rowPos,
           rowPos + row.nodeSize,
-          { class: EditorStyleHelper.tableRowFiltered },
-          { filtered: true }
+          attrs,
+          isHidden ? { filtered: true } : undefined
         )
       );
-      return;
     }
-    visibleRows++;
+    if (!isHidden) {
+      visibleRows++;
+    }
   });
 
   const summary: TableFilterSummary = {
     filters,
+    sort,
     isModified:
       localFilters !== undefined && !isEqualTableFilters(localFilters, saved),
     visibleRows,
@@ -516,7 +675,7 @@ function buildTable(node: Node, pos: number, context: BuildContext) {
   };
   summaries.set(pos, summary);
 
-  if (activeColumns.size > 0 || summary.isModified) {
+  if (activeColumns.size > 0 || summary.isModified || sort) {
     decorations.push(
       buildFilterBar(pos + node.nodeSize, summary, activeColumns.size)
     );
@@ -527,11 +686,16 @@ function buildFilterButton(
   cellPos: number,
   column: number,
   active: boolean,
-  expanded: boolean
+  expanded: boolean,
+  sort: TableSort | null
 ) {
+  const sortDirection = sort?.direction;
   const className = cn(EditorStyleHelper.tableFilterButton, {
-    active,
+    active: active || !!sort,
     expanded,
+    "sort-asc": sortDirection === TableSortDirection.Asc,
+    "sort-desc": sortDirection === TableSortDirection.Desc,
+    "sort-color": sortDirection === TableSortDirection.Color,
   });
 
   return cellWidget(
@@ -558,12 +722,17 @@ function buildFilterButton(
       button.setAttribute("aria-expanded", String(expanded));
       button.setAttribute(
         "aria-label",
-        active ? t("Change column filter") : t("Filter column")
+        active || sort
+          ? t("Change column sort or filter")
+          : t("Sort or filter column")
       );
+      if (sortDirection === TableSortDirection.Color && sort?.color) {
+        button.style.setProperty("--sort-color", sort.color);
+      }
       return button;
     },
     {
-      key: cn(className, column),
+      key: cn(className, column, sort?.color ?? ""),
       ignoreSelection: true,
       stopEvent: () => true,
     }
@@ -575,7 +744,10 @@ function buildFilterBar(
   summary: TableFilterSummary,
   activeCount: number
 ) {
-  const { visibleRows, totalRows, isModified } = summary;
+  const { visibleRows, totalRows, isModified, sort } = summary;
+  const sortKey = sort
+    ? `${sort.column}-${sort.direction}-${sort.color ?? ""}`
+    : "none";
 
   return Decoration.widget(
     pos,
@@ -593,23 +765,47 @@ function buildFilterBar(
 
       const bar = document.createElement("div");
       bar.className = cn(EditorStyleHelper.tableFilterBar, {
-        inactive: activeCount === 0,
+        inactive: activeCount === 0 && !sort,
       });
 
+      const parts: string[] = [];
+      if (sort) {
+        if (sort.direction === TableSortDirection.Asc) {
+          parts.push(t("Sorted ascending"));
+        } else if (sort.direction === TableSortDirection.Desc) {
+          parts.push(t("Sorted descending"));
+        } else {
+          parts.push(t("Sorted by color"));
+        }
+      }
+      if (activeCount) {
+        parts.push(t("{{ count }} filter applied", { count: activeCount }));
+        parts.push(
+          t("{{ visible }} of {{ count }} rows", {
+            visible: visibleRows,
+            count: totalRows,
+          })
+        );
+      } else if (!sort) {
+        parts.push(t("Filters cleared for you"));
+      }
+
       const label = document.createElement("span");
-      label.textContent = activeCount
-        ? `${t("{{ count }} filter applied", { count: activeCount })} · ${t(
-            "{{ visible }} of {{ count }} rows",
-            { visible: visibleRows, count: totalRows }
-          )}`
-        : t("Filters cleared for you");
+      label.textContent = parts.join(" · ");
       bar.appendChild(label);
 
-      if (activeCount) {
+      if (activeCount || sort) {
         const clear = buildButton("clear", () => {
           const tablePos = getTablePos();
           if (tablePos !== undefined) {
-            view.dispatch(setLocalTableFilters(view.state.tr, tablePos, []));
+            let tr = view.state.tr;
+            if (activeCount) {
+              tr = setLocalTableFilters(tr, tablePos, []);
+            }
+            if (sort) {
+              tr = setLocalTableSort(tr, tablePos, null);
+            }
+            view.dispatch(tr);
           }
         });
         clear.textContent = t("Clear");
@@ -635,11 +831,92 @@ function buildFilterBar(
     },
     {
       side: -1,
-      key: `table-filter-bar-${activeCount}-${visibleRows}-${totalRows}-${isModified}`,
+      key: `table-filter-bar-${activeCount}-${visibleRows}-${totalRows}-${isModified}-${sortKey}`,
       ignoreSelection: true,
       stopEvent: () => true,
     }
   );
+}
+
+/**
+ * Reorders `<tr>` body elements in each table's `<tbody>` to match the active
+ * local sort in view mode, or restores original document order when sort is
+ * cleared.
+ *
+ * @param view the ProseMirror editor view.
+ */
+function syncSortedTablesInDOM(view: EditorView): void {
+  const pluginState = tableFilterPluginKey.getState(view.state);
+  if (!pluginState) {
+    return;
+  }
+
+  view.state.doc.descendants((node, pos) => {
+    if (node.type.spec.tableRole !== "table") {
+      return node.isBlock && !node.isTextblock;
+    }
+
+    const dom = view.nodeDOM(pos);
+    if (!(dom instanceof HTMLElement)) {
+      return true;
+    }
+
+    const tbody = dom.querySelector("tbody");
+    if (!tbody) {
+      return true;
+    }
+
+    const sort = !view.editable
+      ? (pluginState.localSort.get(pos) ?? null)
+      : null;
+    const rows = Array.from(tbody.children).filter(
+      (child): child is HTMLTableRowElement => child.tagName === "TR"
+    );
+    if (rows.length <= 2) {
+      delete tbody.dataset.sorted;
+      return true;
+    }
+
+    const bodyRows = rows.slice(1);
+
+    if (!sort) {
+      if (tbody.dataset.sorted === "true") {
+        // Restore original document order by data-row-index if present.
+        const hasIndex = bodyRows.every(
+          (tr) => tr.dataset.rowIndex !== undefined
+        );
+        if (hasIndex) {
+          const ordered = [...bodyRows].sort(
+            (a, b) => Number(a.dataset.rowIndex) - Number(b.dataset.rowIndex)
+          );
+          for (const tr of ordered) {
+            tbody.appendChild(tr);
+          }
+        }
+        delete tbody.dataset.sorted;
+      }
+      return true;
+    }
+
+    const desiredOrder = getSortedTableRows(node, sort);
+    const byIndex = new Map<number, HTMLTableRowElement>();
+    bodyRows.forEach((tr, i) => {
+      const idx =
+        tr.dataset.rowIndex !== undefined ? Number(tr.dataset.rowIndex) : i + 1;
+      tr.dataset.rowIndex = String(idx);
+      byIndex.set(idx, tr);
+    });
+
+    tbody.dataset.sorted = "true";
+    for (const rowIndex of desiredOrder) {
+      const tr = byIndex.get(rowIndex);
+      if (tr) {
+        tbody.appendChild(tr);
+      }
+    }
+
+    return true;
+  });
 }
 
 /**

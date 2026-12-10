@@ -1,6 +1,14 @@
 import type { Node } from "prosemirror-model";
 import { TableMap } from "prosemirror-tables";
-import { TableFilterOperator, type TableFilter } from "../types";
+import {
+  TableFilterOperator,
+  TableSortDirection,
+  type TableFilter,
+  type TableSort,
+} from "../types";
+
+/** Sentinel value representing cells without a background color. */
+export const NO_CELL_COLOR = "";
 
 const operators = Object.values(TableFilterOperator);
 
@@ -25,6 +33,44 @@ export function parseTableFilterOperator(
  */
 export function toFilterKey(value: string): string {
   return value.replace(/\s+/g, " ").trim().toLocaleLowerCase();
+}
+
+/**
+ * Normalize a cell background color to lowercase hex, or empty string for no fill.
+ *
+ * @param color the color string or null/undefined.
+ * @returns the normalized color key.
+ */
+export function normalizeCellColor(color: string | null | undefined): string {
+  return color ? color.trim().toLowerCase() : NO_CELL_COLOR;
+}
+
+/**
+ * Get the background color hex string of a table cell, or null if it has no
+ * background mark.
+ *
+ * @param cell the table cell node.
+ * @returns the hex background color, or null.
+ */
+export function getCellBackgroundColor(cell: Node): string | null {
+  const marks = cell.attrs.marks;
+  if (!Array.isArray(marks)) {
+    return null;
+  }
+
+  for (const mark of marks) {
+    if (
+      mark &&
+      typeof mark === "object" &&
+      mark.type === "background" &&
+      typeof mark.attrs?.color === "string" &&
+      mark.attrs.color.trim()
+    ) {
+      return mark.attrs.color.trim().toLowerCase();
+    }
+  }
+
+  return null;
 }
 
 /**
@@ -119,7 +165,7 @@ export function isTableFilterActive(filter: TableFilter): boolean {
   if (isTextOperator(filter.operator)) {
     return !!filter.values[0]?.trim();
   }
-  if (isListOperator(filter.operator)) {
+  if (isListOperator(filter.operator) || isColorOperator(filter.operator)) {
     return filter.values.length > 0;
   }
   return true;
@@ -135,6 +181,19 @@ export function isListOperator(operator: TableFilterOperator): boolean {
   return (
     operator === TableFilterOperator.Is ||
     operator === TableFilterOperator.IsNot
+  );
+}
+
+/**
+ * Whether an operator compares cells with a list of chosen background colors.
+ *
+ * @param operator the operator.
+ * @returns true for the "color is" and "color is not" operators.
+ */
+export function isColorOperator(operator: TableFilterOperator): boolean {
+  return (
+    operator === TableFilterOperator.ColorIs ||
+    operator === TableFilterOperator.ColorIsNot
   );
 }
 
@@ -270,6 +329,7 @@ export function getHiddenTableRows(
     )
     .map((filter) => ({
       column: filter.column,
+      isColor: isColorOperator(filter.operator),
       matches: createMatcher(filter),
     }));
   if (!matchers.length) {
@@ -278,8 +338,15 @@ export function getHiddenTableRows(
 
   const hidden: number[] = [];
   for (let row = 1; row < map.height; row++) {
-    const visible = matchers.every(({ column, matches }) => {
+    const visible = matchers.every(({ column, isColor, matches }) => {
       const cell = table.nodeAt(map.map[row * map.width + column]);
+      if (isColor) {
+        return matches(
+          cell
+            ? normalizeCellColor(getCellBackgroundColor(cell))
+            : NO_CELL_COLOR
+        );
+      }
       return matches(cell ? getCellValue(cell) : "");
     });
     if (!visible) {
@@ -323,6 +390,119 @@ export function getTableColumnValues(table: Node, column: number): string[] {
 }
 
 /**
+ * Get the distinct background colors present in a column below the header row.
+ * Returns hex colors in order of first appearance, followed by `NO_CELL_COLOR`
+ * if the column contains both colored and uncolored cells.
+ *
+ * @param table the table node.
+ * @param column the index of the column.
+ * @returns the distinct color keys present in the column.
+ */
+export function getTableColumnColors(table: Node, column: number): string[] {
+  const map = TableMap.get(table);
+  if (column < 0 || column >= map.width) {
+    return [];
+  }
+
+  const colors = new Set<string>();
+  let hasEmpty = false;
+
+  for (let row = 1; row < map.height; row++) {
+    const cell = table.nodeAt(map.map[row * map.width + column]);
+    const color = cell ? getCellBackgroundColor(cell) : null;
+    if (color) {
+      colors.add(color);
+    } else {
+      hasEmpty = true;
+    }
+  }
+
+  if (!colors.size) {
+    return [];
+  }
+
+  const result = [...colors];
+  if (hasEmpty) {
+    result.push(NO_CELL_COLOR);
+  }
+  return result;
+}
+
+/**
+ * Compute the sorted order of body row indexes (`1..height - 1`) for a table
+ * according to an Excel-like sort rule:
+ * - `Asc` / `Desc`: natural numeric-aware sort with empty cells always last.
+ * - `Color`: rows matching `sort.color` are placed on top, preserving relative
+ *   order within each group.
+ *
+ * @param table the table node.
+ * @param sort the sort specification.
+ * @returns the body row indexes in their sorted visual order.
+ */
+export function getSortedTableRows(table: Node, sort: TableSort): number[] {
+  const map = TableMap.get(table);
+  const rowIndices = Array.from(
+    { length: Math.max(0, map.height - 1) },
+    (_, i) => i + 1
+  );
+
+  if (sort.column < 0 || sort.column >= map.width || rowIndices.length <= 1) {
+    return rowIndices;
+  }
+
+  const entries = rowIndices.map((row) => {
+    const cell = table.nodeAt(map.map[row * map.width + sort.column]);
+    return {
+      row,
+      value: cell ? getCellValue(cell) : "",
+      color: cell
+        ? normalizeCellColor(getCellBackgroundColor(cell))
+        : NO_CELL_COLOR,
+    };
+  });
+
+  if (sort.direction === TableSortDirection.Color) {
+    const targetColor = normalizeCellColor(sort.color);
+    entries.sort((a, b) => {
+      const aMatch = a.color === targetColor ? 0 : 1;
+      const bMatch = b.color === targetColor ? 0 : 1;
+      if (aMatch !== bMatch) {
+        return aMatch - bMatch;
+      }
+      return a.row - b.row;
+    });
+    return entries.map((entry) => entry.row);
+  }
+
+  const direction = sort.direction === TableSortDirection.Asc ? 1 : -1;
+
+  entries.sort((a, b) => {
+    const aEmpty = a.value === "";
+    const bEmpty = b.value === "";
+    if (aEmpty && bEmpty) {
+      return a.row - b.row;
+    }
+    if (aEmpty) {
+      return 1;
+    }
+    if (bEmpty) {
+      return -1;
+    }
+
+    const cmp = a.value.localeCompare(b.value, undefined, {
+      numeric: true,
+      sensitivity: "base",
+    });
+    if (cmp !== 0) {
+      return cmp * direction;
+    }
+    return a.row - b.row;
+  });
+
+  return entries.map((entry) => entry.row);
+}
+
+/**
  * Change the columns that filters apply to, for example after a column is
  * moved. Filters on a column that is removed are left out.
  *
@@ -344,8 +524,8 @@ export function remapTableFilters(
  * Create a function that checks whether a cell value meets a filter.
  *
  * @param filter the filter.
- * @returns a function that takes the text of a cell, as returned by
- * getCellValue, and returns true if it meets the filter.
+ * @returns a function that takes the text or normalized color of a cell and
+ * returns true if it meets the filter.
  */
 function createMatcher(filter: TableFilter): (value: string) => boolean {
   switch (filter.operator) {
@@ -356,6 +536,12 @@ function createMatcher(filter: TableFilter): (value: string) => boolean {
 
       // Cell values have whitespace collapsed, so only the case differs.
       return (value) => keys.has(value.toLocaleLowerCase()) === is;
+    }
+    case TableFilterOperator.ColorIs:
+    case TableFilterOperator.ColorIsNot: {
+      const keys = new Set(filter.values.map(normalizeCellColor));
+      const is = filter.operator === TableFilterOperator.ColorIs;
+      return (value) => keys.has(normalizeCellColor(value)) === is;
     }
     case TableFilterOperator.Contains:
     case TableFilterOperator.DoesNotContain: {

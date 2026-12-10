@@ -68,6 +68,17 @@ export class TableView extends ProsemirrorTableView {
       return true;
     }
 
+    const tbody = this.table.tBodies[0];
+    if (
+      tbody &&
+      record.target === tbody &&
+      ((record.type === "attributes" &&
+        record.attributeName === "data-sorted") ||
+        (record.type === "childList" && tbody.dataset.sorted === "true"))
+    ) {
+      return true;
+    }
+
     return (
       record.type === "attributes" &&
       (record.target === this.table || this.colgroup.contains(record.target))

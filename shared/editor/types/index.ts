@@ -39,6 +39,10 @@ export enum TableFilterOperator {
   Contains = "contains",
   /** The cell does not include the text. */
   DoesNotContain = "doesNotContain",
+  /** The cell background color matches one of the selected colors. */
+  ColorIs = "colorIs",
+  /** The cell background color matches none of the selected colors. */
+  ColorIsNot = "colorIsNot",
 }
 
 /** A condition on one column that rows of a table must meet to be shown. */
@@ -48,10 +52,31 @@ export interface TableFilter {
   /** How the cells of the column are compared. */
   operator: TableFilterOperator;
   /**
-   * The values to compare cells with. The "is" and "is not" operators use all
-   * of them, and the "contains" and "does not contain" operators use the first.
+   * The values to compare cells with. The "is", "is not", "color is", and
+   * "color is not" operators use all of them, and the "contains" and "does not
+   * contain" operators use the first.
    */
   values: string[];
+}
+
+/** How a table column is sorted in view mode. */
+export enum TableSortDirection {
+  /** Sort A to Z / smallest to largest (empty cells last). */
+  Asc = "asc",
+  /** Sort Z to A / largest to smallest (empty cells last). */
+  Desc = "desc",
+  /** Put rows with the chosen cell background color on top. */
+  Color = "color",
+}
+
+/** A local sort rule applied to a table column in view mode. */
+export interface TableSort {
+  /** The index of the sorted column. */
+  column: number;
+  /** The sort direction or mode. */
+  direction: TableSortDirection;
+  /** The hex background color (or empty string for no fill) to place on top when direction is Color. */
+  color?: string;
 }
 
 /** How a selection toolbar menu is presented. */

@@ -1322,6 +1322,89 @@ img.ProseMirror-separator:has(+ .component-image) {
   position: absolute;
 }
 
+// Centered multi-image rows decorated by ImageRowPlugin, with a static-HTML
+// fallback for exported documents.
+p.image-row,
+p:has(
+  > .image:not(.image-icon, .image-left-50, .image-right-50, .image-full-width)
+  ~ .image:not(.image-icon, .image-left-50, .image-right-50, .image-full-width)
+) {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 12px;
+  white-space: normal;
+  max-width: 100%;
+
+  > img.ProseMirror-separator {
+    position: absolute;
+    width: 0;
+    height: 0;
+    pointer-events: none;
+  }
+
+  > br.ProseMirror-trailingBreak {
+    display: none;
+  }
+
+  > .component-image,
+  > .image {
+    display: block;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    clear: none;
+  }
+
+  > .component-image:has(> .image[data-resizing="true"]) {
+    flex-shrink: 0;
+  }
+
+  > .component-image > .image {
+    clear: none;
+    max-width: 100%;
+  }
+
+  .${EditorStyleHelper.imageWrapper},
+  .${EditorStyleHelper.imageWrapper} img,
+  > .image > img {
+    max-width: 100%;
+    height: auto;
+  }
+
+  .${EditorStyleHelper.imageCaption} {
+    min-width: 0;
+    width: 100%;
+    white-space: pre-wrap;
+  }
+}
+
+.component-image.image-row-drop-target {
+  position: relative;
+
+  &[data-drop-side="left"] .${EditorStyleHelper.imageWrapper}::before,
+  &[data-drop-side="right"] .${EditorStyleHelper.imageWrapper}::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 3px;
+    border-radius: 2px;
+    background: ${props.theme.accent};
+    pointer-events: none;
+    z-index: 10;
+  }
+
+  &[data-drop-side="left"] .${EditorStyleHelper.imageWrapper}::before {
+    left: -8px;
+  }
+
+  &[data-drop-side="right"] .${EditorStyleHelper.imageWrapper}::after {
+    right: -8px;
+  }
+}
+
 // Let paragraphs of floated images collapse so consecutive floats line up
 p:has(> .component-image > .image-left-50, > .component-image > .image-right-50) {
   min-height: 0;

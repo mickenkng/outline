@@ -61,6 +61,19 @@ function Caption({
     };
   }, []);
 
+  // Keep the contentEditable DOM text aligned with the node's alt prop when
+  // the caption is not being edited (for example after reordering images).
+  React.useEffect(() => {
+    const element = ref.current;
+    if (!element || document.activeElement === element) {
+      return;
+    }
+    const nextText = typeof children === "string" ? children : "";
+    if (element.textContent !== nextText) {
+      element.textContent = nextText;
+    }
+  }, [children]);
+
   const handlePaste = (event: React.ClipboardEvent<HTMLParagraphElement>) => {
     event.preventDefault();
     const text = event.clipboardData.getData("text/plain");

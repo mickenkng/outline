@@ -117,20 +117,74 @@ export default class SimpleImage extends Node {
       ArrowDown: selectBlockLikeVertically(1, isImage),
       Enter: (state, dispatch) => {
         const { selection } = state;
+
+        const hasTrailingContent = (
+          parent: ProsemirrorNode,
+          parentOffset: number
+        ) => {
+          let trailing = false;
+          parent.forEach((child, offset) => {
+            if (trailing || offset < parentOffset) {
+              return;
+            }
+            if (child.isText && /^\s*$/.test(child.text ?? "")) {
+              return;
+            }
+            trailing = true;
+          });
+          return trailing;
+        };
+
+        const insertParagraphAfterBlock = (afterBlockPos: number) => {
+          const tr = state.tr;
+          tr.insert(afterBlockPos, state.schema.nodes.paragraph.create({}));
+          tr.setSelection(
+            TextSelection.near(tr.doc.resolve(afterBlockPos + 1), 1)
+          );
+          dispatch?.(tr.scrollIntoView());
+        };
+
+        // Guard against a TextSelection landing inside an image atom (which has
+        // `content: "text*"`); letting baseKeymap's splitBlock run at depth 2
+        // would split and duplicate the image node onto the next line.
+        if (
+          selection instanceof TextSelection &&
+          selection.$from.depth >= 2 &&
+          selection.$from.parent.type.name === this.name
+        ) {
+          if (dispatch) {
+            const afterImage = selection.$from.after();
+            const $afterImage = state.doc.resolve(afterImage);
+            if (
+              hasTrailingContent($afterImage.parent, $afterImage.parentOffset)
+            ) {
+              const tr = state.tr.split(afterImage);
+              tr.setSelection(
+                TextSelection.near(tr.doc.resolve(afterImage + 2), 1)
+              );
+              dispatch(tr.scrollIntoView());
+            } else {
+              insertParagraphAfterBlock($afterImage.after());
+            }
+          }
+          return true;
+        }
+
         if (
           selection instanceof NodeSelection &&
           selection.node?.type.name === this.name
         ) {
-          const tr = state.tr;
           if (dispatch) {
-            dispatch(
-              tr
-                .insert(selection.to, state.schema.nodes.paragraph.create({}))
-                .setSelection(
-                  TextSelection.near(tr.doc.resolve(selection.to + 2), 1)
-                )
-                .scrollIntoView()
-            );
+            const $to = selection.$to;
+            if (hasTrailingContent($to.parent, $to.parentOffset)) {
+              const tr = state.tr.split(selection.to);
+              tr.setSelection(
+                TextSelection.near(tr.doc.resolve(selection.to + 2), 1)
+              );
+              dispatch(tr.scrollIntoView());
+            } else {
+              insertParagraphAfterBlock($to.after());
+            }
           }
           return true;
         }

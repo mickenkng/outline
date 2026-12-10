@@ -7,6 +7,12 @@ import { find } from "es-toolkit/compat";
 import Flex from "../../components/Flex";
 import { s } from "../../styles";
 import { isExternalUrl, sanitizeImageSrc, sanitizeUrl } from "../../utils/urls";
+import { contentWidth } from "../lib/contentWidth";
+import {
+  getCenteredImageRow,
+  getMaxRowImageWidth,
+  MIN_ROW_IMAGE_WIDTH,
+} from "../lib/imageRow";
 import { getDisplayUrl } from "../lib/uploadPlaceholder";
 import { EditorStyleHelper } from "../styles/EditorStyleHelper";
 import type { ComponentProps } from "../types";
@@ -88,6 +94,62 @@ const Image = (props: Props) => {
   const [naturalHeight, setNaturalHeight] = React.useState(node.attrs.height);
   const lastTapTimeRef = React.useRef(0);
   const ref = React.useRef<HTMLDivElement>(null);
+
+  const getRowCount = React.useCallback(() => {
+    if (layoutClass) {
+      return 1;
+    }
+    const pos = props.getPos();
+    if (pos === undefined) {
+      return 1;
+    }
+    const { doc } = props.view.state;
+    if (pos < 0 || pos >= doc.content.size) {
+      return 1;
+    }
+    const $pos = doc.resolve(pos);
+    if ($pos.depth < 1) {
+      return 1;
+    }
+    const row = getCenteredImageRow($pos.parent, $pos.before());
+    return row ? row.length : 1;
+  }, [layoutClass, props]);
+
+  const getIsCentered = React.useCallback(
+    () => getRowCount() <= 1,
+    [getRowCount]
+  );
+
+  const getMinWidth = React.useCallback(
+    () => (getRowCount() > 1 ? MIN_ROW_IMAGE_WIDTH : undefined),
+    [getRowCount]
+  );
+
+  const getMaxWidth = React.useCallback(() => {
+    const el = ref.current;
+    if (!el) {
+      return Infinity;
+    }
+    const pageWidth = contentWidth(el);
+    const currentRowCount = getRowCount();
+    return currentRowCount > 1
+      ? getMaxRowImageWidth(currentRowCount, pageWidth)
+      : pageWidth;
+  }, [getRowCount]);
+
+  const getStartWidth = React.useCallback(() => {
+    if (getRowCount() > 1) {
+      const wrapper = ref.current?.querySelector(
+        `.${EditorStyleHelper.imageWrapper}`
+      );
+      const rendered = wrapper?.getBoundingClientRect().width;
+      if (rendered && rendered > 0) {
+        return Math.round(rendered);
+      }
+    }
+    return node.attrs.width ?? naturalWidth;
+  }, [getRowCount, naturalWidth, node.attrs.width]);
+
   const { width, height, handlePointerDown, handleDoubleClick, dragging } =
     useDragResize({
       width: node.attrs.width ?? naturalWidth,
@@ -96,6 +158,10 @@ const Image = (props: Props) => {
       naturalHeight,
       onChangeSize,
       ref,
+      getIsCentered,
+      getMinWidth,
+      getMaxWidth,
+      getStartWidth,
     });
 
   const isFullWidth = layoutClass === "full-width";
@@ -211,7 +277,12 @@ const Image = (props: Props) => {
   ].filter(Boolean);
 
   return (
-    <div contentEditable={false} className={className} ref={ref}>
+    <div
+      contentEditable={false}
+      className={className}
+      data-resizing={dragging ? "true" : undefined}
+      ref={ref}
+    >
       <ImageWrapper
         isFullWidth={isFullWidth}
         $dragging={!!dragging}

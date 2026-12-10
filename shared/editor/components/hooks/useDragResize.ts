@@ -79,6 +79,16 @@ type Params = {
   isLocked?: boolean;
   /** The height to width ratio kept while locked. Defaults to the natural ratio, then the ratio at drag start. */
   aspectRatio?: number;
+  /** Optional explicit minimum width in pixels. */
+  minWidth?: number;
+  /** Optional override to compute minimum width in pixels at drag start. */
+  getMinWidth?: () => number | undefined;
+  /** Optional override to compute whether scaling is centered at drag start. */
+  getIsCentered?: () => boolean;
+  /** Optional override to compute maximum width in pixels at drag start. */
+  getMaxWidth?: () => number;
+  /** Optional override to compute starting width in pixels at drag start. */
+  getStartWidth?: () => number;
 };
 
 const cornerDirections: DragDirection[] = [
@@ -98,6 +108,11 @@ export default function useDragResize(props: Params): ReturnValue {
     ref,
     isCentered = true,
     isLocked = true,
+    minWidth: explicitMinWidth,
+    getMinWidth,
+    getIsCentered,
+    getMaxWidth,
+    getStartWidth,
   } = props;
   const aspectRatio =
     props.aspectRatio ??
@@ -113,6 +128,10 @@ export default function useDragResize(props: Params): ReturnValue {
     height: props.height,
   });
   const [maxWidth, setMaxWidth] = React.useState(Infinity);
+  const [activeMinWidth, setActiveMinWidth] = React.useState<
+    number | undefined
+  >(explicitMinWidth);
+  const [activeIsCentered, setActiveIsCentered] = React.useState(isCentered);
   const [offset, setOffset] = React.useState({ x: 0, y: 0 });
   const [sizeAtDragStart, setSizeAtDragStart] = React.useState<SizeState>({
     width: props.width,
@@ -143,11 +162,15 @@ export default function useDragResize(props: Params): ReturnValue {
   sizeRef.current = size;
 
   const constrainWidth = React.useCallback(
-    (width: number, max: number) => {
-      const minWidth = Math.min(naturalWidth, minWidthRatio * max);
+    (width: number, max: number, minOverride?: number) => {
+      const resolvedMin = minOverride ?? activeMinWidth ?? explicitMinWidth;
+      const minWidth =
+        resolvedMin !== undefined
+          ? Math.min(resolvedMin, max)
+          : Math.min(naturalWidth, minWidthRatio * max);
       return Math.round(Math.min(max, Math.max(width, minWidth)));
     },
-    [naturalWidth]
+    [activeMinWidth, explicitMinWidth, naturalWidth]
   );
 
   const handlePointerMove = React.useCallback(
@@ -175,7 +198,7 @@ export default function useDragResize(props: Params): ReturnValue {
           ? offset.y - event.pageY
           : event.pageY - offset.y
         : 0;
-      const factor = isCentered ? 2 : 1;
+      const factor = activeIsCentered ? 2 : 1;
       const startWidth = sizeAtDragStart.width;
 
       // When dragged to or beyond the editor edge, store the natural width as a
@@ -185,9 +208,13 @@ export default function useDragResize(props: Params): ReturnValue {
       // natural size.
       const toWidth = (newWidth: number) => {
         const constrained = constrainWidth(newWidth, maxWidth);
+        const pageWidth = ref.current ? contentWidth(ref.current) : maxWidth;
+        const isRowConstrained = !!getMaxWidth && maxWidth < pageWidth;
         return {
           stored:
-            newWidth >= maxWidth && naturalWidth >= maxWidth
+            !isRowConstrained &&
+            newWidth >= maxWidth &&
+            naturalWidth >= maxWidth
               ? naturalWidth
               : constrained,
         };
@@ -256,7 +283,9 @@ export default function useDragResize(props: Params): ReturnValue {
       isLocked,
       minHeight,
       constrainWidth,
-      isCentered,
+      activeIsCentered,
+      getMaxWidth,
+      ref,
     ]
   );
 
@@ -308,10 +337,17 @@ export default function useDragResize(props: Params): ReturnValue {
       return;
     }
 
-    // Resize to original size
+    // Resize to original size, clamped to row maxWidth when applicable.
+    const max = getMaxWidth ? getMaxWidth() : Infinity;
+    const targetWidth =
+      Number.isFinite(max) && naturalWidth > max ? max : naturalWidth;
+    const targetHeight =
+      naturalWidth && naturalHeight && targetWidth !== naturalWidth
+        ? Math.round((targetWidth * naturalHeight) / naturalWidth)
+        : naturalHeight;
     const newSize = {
-      width: naturalWidth,
-      height: naturalHeight,
+      width: targetWidth,
+      height: targetHeight,
     };
     setDraft(newSize);
     onChangeSize?.(newSize);
@@ -324,12 +360,21 @@ export default function useDragResize(props: Params): ReturnValue {
       event.stopPropagation();
 
       // Calculate constraints once at the start of dragging as it's relatively expensive operation
-      const max = ref.current ? contentWidth(ref.current) : Infinity;
+      const max = getMaxWidth
+        ? getMaxWidth()
+        : ref.current
+          ? contentWidth(ref.current)
+          : Infinity;
+      const min = getMinWidth ? getMinWidth() : explicitMinWidth;
+      const centered = getIsCentered ? getIsCentered() : isCentered;
       setMaxWidth(max);
+      setActiveMinWidth(min);
+      setActiveIsCentered(centered);
 
       // When no width has been set yet the element is displayed at full width,
       // so begin resizing from the maximum width rather than the minimum.
-      const startWidth = constrainWidth(size.width || max, max);
+      const measuredStart = getStartWidth ? getStartWidth() : size.width || max;
+      const startWidth = constrainWidth(measuredStart || max, max, min);
       setSizeAtDragStart({ width: startWidth, height: size.height });
       setRatioAtDragStart(
         aspectRatio ??

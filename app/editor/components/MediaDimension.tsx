@@ -7,6 +7,11 @@ import Flex from "@shared/components/Flex";
 import Text from "@shared/components/Text";
 import { embedDefaultHeight } from "@shared/editor/components/Embed";
 import { contentWidth } from "@shared/editor/lib/contentWidth";
+import {
+  getCenteredImageRow,
+  getMaxRowImageWidth,
+  MIN_ROW_IMAGE_WIDTH,
+} from "@shared/editor/lib/imageRow";
 import { isAspectRatioLocked } from "@shared/editor/queries/isAspectRatioLocked";
 import {
   pdfNaturalHeight,
@@ -81,6 +86,21 @@ export function MediaDimension({ tooltip }: Props) {
     height: false,
   });
 
+  const rowCount = useMemo(() => {
+    if (nodeType !== "image" || selection.$from.depth < 1) {
+      return 1;
+    }
+    const row = getCenteredImageRow(
+      selection.$from.parent,
+      selection.$from.before()
+    );
+    return row ? row.length : 1;
+  }, [nodeType, selection]);
+
+  const effectiveMaxWidth =
+    rowCount > 1 ? getMaxRowImageWidth(rowCount, maxWidth) : maxWidth;
+  const effectiveMinWidth = rowCount > 1 ? MIN_ROW_IMAGE_WIDTH : 50;
+
   const bounds = useMemo(() => {
     // Unlocked height does not change the width, so limit it to a full-width page.
     const aspectRatio = isLocked
@@ -88,10 +108,13 @@ export function MediaDimension({ tooltip }: Props) {
       : pdfNaturalHeight / pdfNaturalWidth;
 
     return {
-      width: { min: 50, max: maxWidth },
-      height: { min: 50, max: Math.round(maxWidth * aspectRatio) },
+      width: { min: effectiveMinWidth, max: effectiveMaxWidth },
+      height: {
+        min: Math.min(50, Math.round(effectiveMinWidth * aspectRatio)),
+        max: Math.round(effectiveMaxWidth * aspectRatio),
+      },
     };
-  }, [height, ratioWidth, maxWidth, isLocked]);
+  }, [height, ratioWidth, effectiveMaxWidth, effectiveMinWidth, isLocked]);
 
   const reset = useCallback(() => {
     setLocalDimension({

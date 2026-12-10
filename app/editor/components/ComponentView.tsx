@@ -102,10 +102,12 @@ export default class ComponentView {
     }
 
     // Ensure we don't reuse NodeViews for different nodes that have a distinct identity
-    // This prevents attribute swapping during drag operations.
+    // This prevents attribute swapping during drag or reorder operations.
     if (
-      this.node.attrs.id !== undefined &&
-      node.attrs.id !== this.node.attrs.id
+      (this.node.attrs.id !== undefined &&
+        node.attrs.id !== this.node.attrs.id) ||
+      (this.node.type.name === "image" &&
+        this.node.attrs.src !== node.attrs.src)
     ) {
       return false;
     }

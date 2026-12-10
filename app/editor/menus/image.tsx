@@ -9,13 +9,16 @@ import {
   EditIcon,
   CommentIcon,
   LinkIcon,
+  PlusIcon,
 } from "outline-icons";
 import { NodeSelection } from "prosemirror-state";
 import { isNodeActive } from "@shared/editor/queries/isNodeActive";
 import { InlineIconMaxWidth } from "@shared/editor/components/Image";
+import { getCenteredImageRow } from "@shared/editor/lib/imageRow";
 import type { MenuItem, SelectionContext } from "@shared/editor/types";
 import { metaDisplay } from "@shared/utils/keyboard";
 import { ImageSource } from "@shared/editor/lib/FileHelper";
+import { ArrowLeftIcon, ArrowRightIcon } from "~/components/Icons/ArrowIcon";
 import Desktop from "~/utils/Desktop";
 import { isMarkActive } from "@shared/editor/queries/isMarkActive";
 import { t } from "i18next";
@@ -72,6 +75,21 @@ export default function imageMenuItems(
     !!selectedNode.attrs.width &&
     selectedNode.attrs.width < InlineIconMaxWidth;
 
+  const centeredRow =
+    state.selection instanceof NodeSelection &&
+    selectedNode?.type === schema.nodes.image &&
+    state.selection.$from.depth >= 1 &&
+    state.selection.$from.parent.type.name === "paragraph"
+      ? getCenteredImageRow(
+          state.selection.$from.parent,
+          state.selection.$from.before()
+        )
+      : null;
+  const rowIndex = centeredRow
+    ? centeredRow.findIndex((item) => item.pos === state.selection.from)
+    : -1;
+  const isInCenteredRow = !!centeredRow && rowIndex !== -1;
+
   return [
     {
       name: "alignLeft",
@@ -104,6 +122,33 @@ export default function imageMenuItems(
       icon: <AlignFullWidthIcon />,
       active: isFullWidthAligned,
       visible: !isEmptyDiagram(state) && !isInlineIcon,
+    },
+    {
+      name: "addImageToRow",
+      tooltip: t("Add image to row"),
+      icon: <PlusIcon />,
+      visible:
+        !isEmptyDiagram(state) &&
+        !isInlineIcon &&
+        !isLeftAligned(state) &&
+        !isRightAligned(state) &&
+        !isFullWidthAligned(state),
+    },
+    {
+      name: "moveImageInRow",
+      tooltip: t("Move left"),
+      icon: <ArrowLeftIcon />,
+      attrs: { direction: -1 },
+      visible: isInCenteredRow && !isEmptyDiagram(state) && !isInlineIcon,
+      disabled: rowIndex <= 0,
+    },
+    {
+      name: "moveImageInRow",
+      tooltip: t("Move right"),
+      icon: <ArrowRightIcon />,
+      attrs: { direction: 1 },
+      visible: isInCenteredRow && !isEmptyDiagram(state) && !isInlineIcon,
+      disabled: !centeredRow || rowIndex >= centeredRow.length - 1,
     },
     {
       name: "separator",

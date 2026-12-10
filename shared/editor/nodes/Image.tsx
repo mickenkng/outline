@@ -9,12 +9,21 @@ import type {
 import type { Command } from "prosemirror-state";
 import { NodeSelection, Plugin, TextSelection } from "prosemirror-state";
 import * as React from "react";
+import { getEventFiles } from "../../utils/files";
 import { sanitizeImageSrc, sanitizeUrl } from "../../utils/urls";
+import { AttachmentValidation } from "../../validations";
+import insertFiles from "../commands/insertFiles";
 import Caption from "../components/Caption";
 import ImageComponent, {
   imageClassName,
   isInlineImageIcon,
 } from "../components/Image";
+import { contentWidth } from "../lib/contentWidth";
+import {
+  DEFAULT_IMAGE_ROW_PAGE_WIDTH,
+  fitRowImageWidths,
+  getCenteredImageRow,
+} from "../lib/imageRow";
 import type { MarkdownSerializerState } from "../lib/markdown/serializer";
 import { EditorStyleHelper } from "../styles/EditorStyleHelper";
 import type { ComponentProps, NodeAttrMark } from "../types";
@@ -26,6 +35,7 @@ import type { CommentAnchor } from "../commands/comment";
 import { addComment, addDraftCommentAnchor } from "../commands/comment";
 import { addLink } from "../commands/link";
 import { commentedImagePlugin } from "../plugins/CommentedImagePlugin";
+import { imageRowPlugin, imageRowPluginKey } from "../plugins/ImageRowPlugin";
 
 const imageSizeRegex = /\s=(\d+)?x(\d+)?$/;
 
@@ -315,6 +325,7 @@ export default class Image extends SimpleImage {
 
   get plugins() {
     return [
+      imageRowPlugin(() => this.editor?.props),
       ...super.plugins,
       commentedImagePlugin(),
       new Plugin({
@@ -690,6 +701,95 @@ export default class Image extends SimpleImage {
         dispatch?.(state.tr.setNodeMarkup(selection.from, undefined, attrs));
         return true;
       },
+      addImageToRow: (): Command => (state) => {
+        if (!(state.selection instanceof NodeSelection)) {
+          return false;
+        }
+        const { view } = this.editor;
+        const { node, to } = state.selection;
+        const { uploadFile, onFileUploadStart, onFileUploadStop, onNotice } =
+          this.editor.props;
+
+        if (!uploadFile || node.type.name !== "image") {
+          return false;
+        }
+
+        const inputElement = document.createElement("input");
+        inputElement.type = "file";
+        inputElement.multiple = true;
+        inputElement.accept = AttachmentValidation.imageContentTypes.join(", ");
+        inputElement.onchange = (event) => {
+          const files = getEventFiles(event);
+          void insertFiles(view, event, to, files, {
+            uploadFile,
+            onFileUploadStart,
+            onFileUploadStop,
+            onNotice,
+            attrs: {
+              layoutClass: null,
+            },
+          });
+        };
+        inputElement.click();
+
+        return true;
+      },
+      moveImageInRow:
+        ({ direction }: { direction: -1 | 1 }): Command =>
+        (state, dispatch) => {
+          if (!(state.selection instanceof NodeSelection)) {
+            return false;
+          }
+
+          const { selection } = state;
+          const { $from } = selection;
+          if ($from.depth < 1 || $from.parent.type.name !== "paragraph") {
+            return false;
+          }
+
+          const row = getCenteredImageRow($from.parent, $from.before());
+          if (!row) {
+            return false;
+          }
+
+          const currentIndex = row.findIndex(
+            (item) => item.pos === selection.from
+          );
+          const targetIndex = currentIndex + direction;
+          if (
+            currentIndex === -1 ||
+            targetIndex < 0 ||
+            targetIndex >= row.length
+          ) {
+            return false;
+          }
+
+          const reordered = row.map((item) => item.node);
+          const [movedNode] = reordered.splice(currentIndex, 1);
+          reordered.splice(targetIndex, 0, movedNode);
+
+          const contentStart = $from.start();
+          const contentEnd = $from.end();
+          let nextSelectedPos = contentStart;
+          for (let i = 0; i < targetIndex; i += 1) {
+            nextSelectedPos += reordered[i].nodeSize;
+          }
+
+          if (dispatch) {
+            const tr = state.tr.replaceWith(
+              contentStart,
+              contentEnd,
+              reordered
+            );
+            tr.setSelection(NodeSelection.create(tr.doc, nextSelectedPos))
+              .setMeta(imageRowPluginKey, { skipNormalize: true })
+              .setMeta("addToHistory", true)
+              .scrollIntoView();
+            dispatch(tr);
+          }
+
+          return true;
+        },
       resizeImage:
         ({ width, height }: { width: number; height: number }): Command =>
         (state, dispatch) => {
@@ -698,6 +798,95 @@ export default class Image extends SimpleImage {
           }
 
           const { selection } = state;
+          const { $from } = selection;
+          const row =
+            $from.depth >= 1
+              ? getCenteredImageRow($from.parent, $from.before())
+              : null;
+
+          if (row) {
+            const pinnedIndex = row.findIndex(
+              (item) => item.pos === selection.from
+            );
+            if (pinnedIndex !== -1) {
+              const measuredWidth = this.editor?.view?.dom
+                ? contentWidth(this.editor.view.dom)
+                : Infinity;
+              const pageWidth =
+                Number.isFinite(measuredWidth) && measuredWidth > 0
+                  ? measuredWidth
+                  : DEFAULT_IMAGE_ROW_PAGE_WIDTH;
+
+              const rowItems = row.map((item) => {
+                if (
+                  typeof item.node.attrs.width === "number" &&
+                  item.node.attrs.width > 0
+                ) {
+                  return {
+                    width: item.node.attrs.width,
+                    height: item.node.attrs.height,
+                  };
+                }
+
+                const dom = this.editor?.view?.nodeDOM(item.pos);
+                if (dom instanceof HTMLElement) {
+                  const wrapper =
+                    dom.querySelector<HTMLElement>(
+                      `.${EditorStyleHelper.imageWrapper}`
+                    ) ?? dom;
+                  const renderedWidth = Math.round(
+                    wrapper.getBoundingClientRect().width
+                  );
+                  if (renderedWidth > 0) {
+                    const img = dom.querySelector("img");
+                    const renderedHeight =
+                      img && img.naturalWidth > 0 && img.naturalHeight > 0
+                        ? Math.round(
+                            (renderedWidth * img.naturalHeight) /
+                              img.naturalWidth
+                          )
+                        : item.node.attrs.height;
+                    return {
+                      width: renderedWidth,
+                      height: renderedHeight,
+                    };
+                  }
+                }
+
+                return {
+                  width: item.node.attrs.width,
+                  height: item.node.attrs.height,
+                };
+              });
+
+              const adjusted = fitRowImageWidths(rowItems, pageWidth, {
+                pinnedIndex,
+                pinnedWidth: width,
+                pinnedHeight: height,
+              });
+
+              if (adjusted) {
+                const tr = state.tr;
+                row.forEach((item, index) => {
+                  const next = adjusted[index];
+                  tr.setNodeMarkup(item.pos, undefined, {
+                    ...item.node.attrs,
+                    width: next.width,
+                    height: next.height ?? item.node.attrs.height,
+                  });
+                });
+                const $pos = tr.doc.resolve(selection.from);
+                dispatch?.(
+                  tr
+                    .setSelection(new NodeSelection($pos))
+                    .setMeta(imageRowPluginKey, { skipNormalize: true })
+                    .setMeta("addToHistory", true)
+                );
+                return true;
+              }
+            }
+          }
+
           const transformedAttrs = {
             ...state.selection.node.attrs,
             width,

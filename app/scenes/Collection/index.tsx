@@ -152,7 +152,7 @@ const CollectionScene = observer(function CollectionScene_() {
       centered={false}
       textTitle={collection.displayName}
       left={
-        collection.isArchived ? (
+        collection.isArchived || collection.isDeleted ? (
           <CollectionBreadcrumb collection={collection} />
         ) : (
           <InputSearchPage

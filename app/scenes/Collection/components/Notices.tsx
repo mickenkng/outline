@@ -1,4 +1,4 @@
-import { ArchiveIcon } from "outline-icons";
+import { ArchiveIcon, TrashIcon } from "outline-icons";
 import { useTranslation } from "react-i18next";
 import type Collection from "~/models/Collection";
 import ErrorBoundary from "~/components/ErrorBoundary";
@@ -27,6 +27,17 @@ export default function Notices({ collection }: Props) {
           })}
           &nbsp;
           <Time dateTime={collection.archivedAt} addSuffix />
+        </DeprecationNotice>
+      )}
+      {collection.isDeleted && collection.deletedAt && (
+        <DeprecationNotice
+          icon={<TrashIcon />}
+          description={
+            <DeprecatedReason key={collection.id} model={collection} />
+          }
+        >
+          {t("Deleted")}&nbsp;
+          <Time dateTime={collection.deletedAt} addSuffix />
         </DeprecationNotice>
       )}
     </ErrorBoundary>

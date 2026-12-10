@@ -544,7 +544,7 @@ describe("#collections.list", () => {
     const user = await buildUser();
     const res = await server.post("/api/collections.list", user, {
       body: {
-        filters: [{ field: "deletedAt", operator: "isNotNull" }],
+        filters: [{ field: "unknownField", operator: "isNotNull" }],
       },
     });
     expect(res.status).toEqual(400);
@@ -2772,6 +2772,96 @@ describe("#collections.restore", () => {
     expect(res.status).toEqual(200);
     expect(body.data.archivedAt).toBe(null);
     expect(body.data.index).not.toBe("P");
+  });
+
+  it("should restore a deleted collection with its document structure intact", async () => {
+    const team = await buildTeam();
+    const admin = await buildAdmin({ teamId: team.id });
+    const collection = await buildCollection({
+      teamId: team.id,
+      userId: admin.id,
+    });
+    // Ensure it is not the last collection so deletion is permitted.
+    await buildCollection({ teamId: team.id, userId: admin.id });
+
+    const rootDoc = await buildDocument({
+      userId: admin.id,
+      teamId: team.id,
+      collectionId: collection.id,
+      title: "Root",
+    });
+    const childDoc = await buildDocument({
+      userId: admin.id,
+      teamId: team.id,
+      collectionId: collection.id,
+      parentDocumentId: rootDoc.id,
+      title: "Child",
+    });
+    const previouslyDeletedDoc = await buildDocument({
+      userId: admin.id,
+      teamId: team.id,
+      collectionId: collection.id,
+      title: "Already deleted",
+    });
+    const prevDeleteRes = await server.post("/api/documents.delete", admin, {
+      body: { id: previouslyDeletedDoc.id },
+    });
+    expect(prevDeleteRes.status).toEqual(200);
+
+    const deleteRes = await server.post("/api/collections.delete", admin, {
+      body: { id: collection.id },
+    });
+    expect(deleteRes.status).toEqual(200);
+
+    // Listing deleted collections should return the deleted collection.
+    const listDeletedRes = await server.post("/api/collections.list", admin, {
+      body: {
+        filters: [{ field: "deletedAt", operator: "isNotNull" }],
+      },
+    });
+    const listDeletedBody = await listDeletedRes.json();
+    expect(listDeletedRes.status).toEqual(200);
+    expect(listDeletedBody.data.map((c: { id: string }) => c.id)).toContain(
+      collection.id
+    );
+
+    // Default collections.list must still exclude deleted collections.
+    const listActiveRes = await server.post("/api/collections.list", admin);
+    const listActiveBody = await listActiveRes.json();
+    expect(listActiveBody.data.map((c: { id: string }) => c.id)).not.toContain(
+      collection.id
+    );
+
+    // Restore the deleted collection.
+    const restoreRes = await server.post("/api/collections.restore", admin, {
+      body: { id: collection.id },
+    });
+    const restoreBody = await restoreRes.json();
+    expect(restoreRes.status).toEqual(200);
+    expect(restoreBody.data.deletedAt).toBeNull();
+
+    await Promise.all([
+      collection.reload({ paranoid: false }),
+      rootDoc.reload({ paranoid: false }),
+      childDoc.reload({ paranoid: false }),
+      previouslyDeletedDoc.reload({ paranoid: false }),
+    ]);
+
+    expect(collection.deletedAt).toBeNull();
+    expect(rootDoc.deletedAt).toBeNull();
+    expect(childDoc.deletedAt).toBeNull();
+    // Previously deleted document remains in trash.
+    expect(previouslyDeletedDoc.deletedAt).not.toBeNull();
+
+    // Document structure preserves root -> child hierarchy.
+    const loaded = await Collection.findByPk(collection.id, {
+      includeDocumentStructure: true,
+      rejectOnEmpty: true,
+    });
+    expect(loaded.documentStructure?.map((n) => n.id)).toEqual([rootDoc.id]);
+    expect(loaded.documentStructure?.[0].children.map((n) => n.id)).toEqual([
+      childDoc.id,
+    ]);
   });
 });
 

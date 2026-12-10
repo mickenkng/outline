@@ -118,6 +118,10 @@ function KeyboardShortcuts({ defaultQuery = "" }: Props) {
             label: t("Publish document and exit"),
           },
           {
+            shortcut: <KeyboardShortcut keys={["meta", "z"]} />,
+            label: t("Undo archive or delete"),
+          },
+          {
             shortcut: (
               <KeyboardShortcut keys={[isMac ? "meta" : "shift", "esc"]} />
             ),

@@ -13,8 +13,8 @@ import UserFilter from "~/scenes/Search/components/UserFilter";
 import Empty from "~/components/Empty";
 import Flex from "~/components/Flex";
 import Heading from "~/components/Heading";
-import PaginatedDocumentList from "~/components/PaginatedDocumentList";
 import Scene from "~/components/Scene";
+import { StructuredDocumentList } from "~/components/StructuredDocumentList";
 import Subheading from "~/components/Subheading";
 import useCurrentUser from "~/hooks/useCurrentUser";
 import useStores from "~/hooks/useStores";
@@ -22,7 +22,7 @@ import TrashMenu from "~/menus/TrashMenu";
 
 function Trash() {
   const { t } = useTranslation();
-  const { documents } = useStores();
+  const { collections, documents } = useStores();
   const user = useCurrentUser();
   const history = useHistory();
   const location = useLocation();
@@ -76,6 +76,10 @@ function Trash() {
     return t("Trash is empty at the moment.");
   };
 
+  // Show all deleted collections when viewing all deletions or current user's
+  // unfiltered view so users can always discover and restore deleted collections.
+  const deletedCollections = !dateFilter ? collections.deleted : [];
+
   return (
     <Scene icon={<TrashIcon />} title={t("Trash")} actions={<TrashMenu />}>
       <Heading>{t("Trash")}</Heading>
@@ -93,12 +97,13 @@ function Trash() {
           />
         </Filters>
       </Subheading>
-      <PaginatedDocumentList
+      <StructuredDocumentList
         documents={documents.deleted({ userId, dateFilter })}
+        collections={deletedCollections}
         fetch={documents.fetchDeleted}
+        fetchCollections={collections.fetchDeleted}
         options={options}
         empty={<Empty>{getEmptyMessage()}</Empty>}
-        showCollection
         showTemplate
       />
     </Scene>

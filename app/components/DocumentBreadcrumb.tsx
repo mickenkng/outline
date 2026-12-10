@@ -36,10 +36,10 @@ export function documentBreadcrumbParts(
   t: TFunction
 ): { collection: string | undefined; ancestors: string[] } {
   let collectionLabel: string | undefined;
-  if (document.isCollectionDeleted) {
-    collectionLabel = t("Deleted collection");
-  } else if (document.collection?.displayName) {
+  if (document.collection?.displayName) {
     collectionLabel = document.collection.displayName;
+  } else if (document.isCollectionDeleted) {
+    collectionLabel = t("Deleted collection");
   }
 
   return {
@@ -138,7 +138,7 @@ function DocumentBreadcrumb({
           />
         ) : undefined,
         section: ActiveDocumentSection,
-        visible: !!(collection && can.readDocument),
+        visible: !!(collection && (can.readDocument || collection.isDeleted)),
         // A personal collection has no page to link to.
         to:
           collection && !collection.isPersonal
@@ -151,7 +151,7 @@ function DocumentBreadcrumb({
       createInternalLinkAction({
         name: t("Deleted collection"),
         section: ActiveDocumentSection,
-        visible: document.isCollectionDeleted,
+        visible: !collection && document.isCollectionDeleted,
         to: "",
       }),
     ];

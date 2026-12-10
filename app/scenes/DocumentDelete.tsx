@@ -6,9 +6,14 @@ import { toast } from "sonner";
 import { errToString } from "@shared/utils/error";
 import type Document from "~/models/Document";
 import Button from "~/components/Button";
+import { DocumentStructureTree } from "~/components/DocumentStructureTree";
 import Flex from "~/components/Flex";
 import Text from "~/components/Text";
 import useStores from "~/hooks/useStores";
+import {
+  buildDocumentNavigationTree,
+  countNavigationNodeDescendants,
+} from "~/utils/documentTree";
 import { collectionPath, documentPath, homePath } from "~/utils/routeHelpers";
 
 type Props = {
@@ -18,8 +23,14 @@ type Props = {
 
 function DocumentDelete({ document, onSubmit }: Props) {
   const { t } = useTranslation();
-  const { ui, documents, collections, userMemberships, groupMemberships } =
-    useStores();
+  const {
+    ui,
+    documents,
+    collections,
+    userMemberships,
+    groupMemberships,
+    undo,
+  } = useStores();
   const history = useHistory();
   const [isDeleting, setDeleting] = React.useState(false);
   const [isArchiving, setArchiving] = React.useState(false);
@@ -27,9 +38,20 @@ function DocumentDelete({ document, onSubmit }: Props) {
   const collection = document.collectionId
     ? collections.get(document.collectionId)
     : undefined;
-  const nestedDocumentsCount = collection
-    ? collection.getChildrenForDocument(document.id).length
-    : 0;
+
+  React.useEffect(() => {
+    if (collection && !collection.documents) {
+      void collection.fetchDocuments();
+    }
+  }, [collection]);
+
+  const rootTree = buildDocumentNavigationTree(
+    document,
+    collection,
+    documents.orderedData
+  );
+  const nestedDocumentsCount = countNavigationNodeDescendants([rootTree]);
+
   const handleSubmit = React.useCallback(
     async (ev: React.SyntheticEvent) => {
       ev.preventDefault();
@@ -44,6 +66,14 @@ function DocumentDelete({ document, onSubmit }: Props) {
         groupMemberships
           .getByDocumentId(document.id)
           ?.removeDocument(document.id);
+
+        undo.register({
+          message: t("Document moved to trash"),
+          undoMessage: t("Document restored"),
+          undo: async () => {
+            await document.restore();
+          },
+        });
 
         // only redirect if we're currently viewing the document that's deleted
         if (ui.activeDocumentId === document.id) {
@@ -82,6 +112,8 @@ function DocumentDelete({ document, onSubmit }: Props) {
       collection,
       userMemberships,
       groupMemberships,
+      undo,
+      t,
     ]
   );
 
@@ -92,6 +124,13 @@ function DocumentDelete({ document, onSubmit }: Props) {
 
       try {
         await document.archive();
+        undo.register({
+          message: t("Document archived"),
+          undoMessage: t("Document restored"),
+          undo: async () => {
+            await document.restore();
+          },
+        });
         onSubmit();
       } catch (err) {
         toast.error(errToString(err));
@@ -99,7 +138,7 @@ function DocumentDelete({ document, onSubmit }: Props) {
         setArchiving(false);
       }
     },
-    [onSubmit, document]
+    [onSubmit, document, undo, t]
   );
 
   return (
@@ -129,6 +168,10 @@ function DocumentDelete({ document, onSubmit }: Props) {
           />
         )}
       </Text>
+      <DocumentStructureTree
+        nodes={[rootTree]}
+        label={t("Content to be deleted")}
+      />
       {canArchive && (
         <Text as="p" type="secondary">
           <Trans>

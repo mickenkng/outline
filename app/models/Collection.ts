@@ -384,6 +384,34 @@ export default class Collection extends ParanoidModel {
     return this.childrenByDocumentId.get(documentId) ?? [];
   }
 
+  /**
+   * Finds the navigation node subtree rooted at the given document ID.
+   *
+   * @param documentId the ID of the document to locate.
+   * @returns the matching navigation node with its children, or null if not found.
+   */
+  findDocumentNode(documentId: string): NavigationNode | null {
+    const nodes = this.sortedDocuments;
+    if (!nodes) {
+      return null;
+    }
+
+    const search = (list: NavigationNode[]): NavigationNode | null => {
+      for (const node of list) {
+        if (node.id === documentId) {
+          return node;
+        }
+        const found = search(node.children);
+        if (found) {
+          return found;
+        }
+      }
+      return null;
+    };
+
+    return search(nodes);
+  }
+
   @computed
   get asNavigationNode(): NavigationNode {
     return {

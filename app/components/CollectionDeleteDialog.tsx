@@ -1,9 +1,10 @@
 import { observer } from "mobx-react";
+import { useEffect } from "react";
 import { useTranslation, Trans } from "react-i18next";
 import { useHistory } from "react-router-dom";
-import { toast } from "sonner";
 import type Collection from "~/models/Collection";
 import ConfirmationDialog from "~/components/ConfirmationDialog";
+import { DocumentStructureTree } from "~/components/DocumentStructureTree";
 import Text from "~/components/Text";
 import useCurrentTeam from "~/hooks/useCurrentTeam";
 import useStores from "~/hooks/useStores";
@@ -16,9 +17,15 @@ type Props = {
 
 function CollectionDeleteDialog({ collection, onSubmit }: Props) {
   const team = useCurrentTeam();
-  const { ui } = useStores();
+  const { ui, undo } = useStores();
   const history = useHistory();
   const { t } = useTranslation();
+
+  useEffect(() => {
+    if (!collection.documents) {
+      void collection.fetchDocuments();
+    }
+  }, [collection]);
 
   const handleSubmit = async () => {
     const redirect = collection.id === ui.activeCollectionId;
@@ -29,8 +36,16 @@ function CollectionDeleteDialog({ collection, onSubmit }: Props) {
 
     await collection.delete();
     onSubmit();
-    toast.success(t("Collection deleted"));
+    undo.register({
+      message: t("Collection moved to trash"),
+      undoMessage: t("Collection restored"),
+      undo: async () => {
+        await collection.restore();
+      },
+    });
   };
+
+  const nodes = collection.sortedDocuments ?? [];
 
   return (
     <ConfirmationDialog
@@ -42,7 +57,7 @@ function CollectionDeleteDialog({ collection, onSubmit }: Props) {
       <>
         <Text as="p" type="secondary">
           <Trans
-            defaults="Are you sure about that? Deleting the <em>{{collectionName}}</em> collection is permanent and cannot be restored, but all published documents within will be moved to the trash."
+            defaults="Are you sure about that? Deleting the <em>{{collectionName}}</em> collection will move the collection and all published documents within it to the trash, where they can be restored."
             values={{
               collectionName: collection.displayName,
             }}
@@ -51,6 +66,12 @@ function CollectionDeleteDialog({ collection, onSubmit }: Props) {
             }}
           />
         </Text>
+        {nodes.length > 0 && (
+          <DocumentStructureTree
+            nodes={nodes}
+            label={t("Content to be deleted")}
+          />
+        )}
         {team.defaultCollectionId === collection.id ? (
           <Text as="p" type="secondary">
             <Trans

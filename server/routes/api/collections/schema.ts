@@ -244,6 +244,7 @@ const collectionListFilter = createFilterSchema({
   createdAt: "date",
   updatedAt: "date",
   archivedAt: "date",
+  deletedAt: "date",
   createdById: "uuid",
   permission: {
     kind: "string",

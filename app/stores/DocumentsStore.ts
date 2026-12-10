@@ -742,16 +742,99 @@ export default class DocumentsStore extends Store<Document> {
       collectionId?: string;
     } = {}
   ) => {
+    const previousDeletedAt = document.deletedAt;
+    const previousArchivedAt = document.archivedAt;
+    const sourceCollectionId = document.collectionId;
+    const existingCollection = sourceCollectionId
+      ? this.rootStore.collections.get(sourceCollectionId)
+      : undefined;
+    const wasCollectionDeleted =
+      !!existingCollection?.isDeleted || document.isCollectionDeleted;
+
     const res = await client.post("/documents.restore", {
       id: document.id,
       revisionId: options.revisionId,
       collectionId: options.collectionId,
     });
+
     runInAction(() => {
       invariant(res?.data, "Data should be available");
       document.updateData(res.data);
       this.addPolicies(res.policies);
+
+      // Mirror server cascade on co-deleted or co-archived descendants already
+      // in the local store so Trash and Archive update immediately.
+      const clearDescendants = (parentId: string, visited: Set<string>) => {
+        for (const candidate of this.data.values()) {
+          if (
+            candidate.parentDocumentId !== parentId ||
+            visited.has(candidate.id)
+          ) {
+            continue;
+          }
+          const matchesDeleted =
+            !!previousDeletedAt && candidate.deletedAt === previousDeletedAt;
+          const matchesArchived =
+            !!previousArchivedAt && candidate.archivedAt === previousArchivedAt;
+          if (!matchesDeleted && !matchesArchived) {
+            continue;
+          }
+
+          visited.add(candidate.id);
+          if (matchesDeleted) {
+            candidate.deletedAt = undefined;
+            candidate.deletedBy = undefined;
+          }
+          if (matchesArchived) {
+            candidate.archivedAt = null;
+          }
+          if (document.collectionId) {
+            candidate.collectionId = document.collectionId;
+          }
+          clearDescendants(candidate.id, visited);
+        }
+      };
+
+      if (previousDeletedAt || previousArchivedAt) {
+        clearDescendants(document.id, new Set([document.id]));
+      }
+
+      // If restoring this note also restored its deleted collection, clear
+      // deleted/archived state on its ancestor chain in local store.
+      if (
+        wasCollectionDeleted &&
+        document.collectionId &&
+        document.collectionId === sourceCollectionId
+      ) {
+        const visited = new Set([document.id]);
+        let ancestorId = document.parentDocumentId;
+        while (ancestorId && !visited.has(ancestorId)) {
+          visited.add(ancestorId);
+          const ancestor = this.data.get(ancestorId);
+          if (!ancestor || ancestor.collectionId !== document.collectionId) {
+            break;
+          }
+          ancestor.deletedAt = undefined;
+          ancestor.deletedBy = undefined;
+          ancestor.archivedAt = null;
+          ancestorId = ancestor.parentDocumentId;
+        }
+      }
     });
+
+    if (
+      wasCollectionDeleted &&
+      document.collectionId &&
+      document.collectionId === sourceCollectionId
+    ) {
+      const restoredCollection = await this.rootStore.collections.fetch(
+        document.collectionId,
+        { force: true }
+      );
+      await restoredCollection.fetchDocuments({ force: true });
+      return;
+    }
+
     const collection = this.getCollectionForDocument(document);
     if (collection) {
       await collection.refresh();

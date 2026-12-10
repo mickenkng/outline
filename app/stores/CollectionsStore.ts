@@ -81,12 +81,14 @@ export default class CollectionsStore extends IndexedStore<Collection> {
   }
 
   /**
-   * Returns all collections that are accessible to the current user.
+   * Returns all non-deleted collections that are accessible to the current user.
    */
   @computed
   get all(): Collection[] {
     return sortBy(
-      Array.from(this.data.values()),
+      Array.from(this.data.values()).filter(
+        (collection) => !collection.deletedAt
+      ),
       (collection) => collection.displayName
     );
   }
@@ -147,14 +149,47 @@ export default class CollectionsStore extends IndexedStore<Collection> {
 
   @action
   restore = async (collection: Collection) => {
+    const previousDeletedAt = collection.deletedAt;
+    const previousArchivedAt = collection.archivedAt;
     const res = await client.post("/collections.restore", {
       id: collection.id,
     });
+    let restored: Collection;
     runInAction(() => {
       invariant(res?.data, "Data should be available");
-      this.add(res.data);
+      restored = this.add(res.data);
       this.addPolicies(res.policies);
+
+      if (previousDeletedAt) {
+        this.rootStore.documents.orderedData
+          .filter(
+            (doc) =>
+              doc.collectionId === collection.id &&
+              doc.deletedAt === previousDeletedAt
+          )
+          .forEach((doc) => {
+            doc.deletedAt = undefined;
+            doc.deletedBy = undefined;
+            this.rootStore.policies.remove(doc.id);
+          });
+      }
+
+      if (previousArchivedAt) {
+        this.rootStore.documents
+          .archivedInCollection(collection.id, {
+            archivedAt: previousArchivedAt,
+          })
+          .forEach((doc) => {
+            doc.archivedAt = null;
+            this.rootStore.policies.remove(doc.id);
+          });
+      }
     });
+
+    await restored!.fetchDocuments({ force: true });
+    if (previousDeletedAt) {
+      await this.rootStore.documents.fetchRecentlyUpdated();
+    }
   };
 
   async update(params: Properties<Collection>): Promise<Collection> {
@@ -185,6 +220,19 @@ export default class CollectionsStore extends IndexedStore<Collection> {
       filters: [{ field: "archivedAt", operator: "isNotNull" }],
     });
 
+  /**
+   * Fetches soft-deleted collections for display and restoration in Trash.
+   *
+   * @param options optional pagination parameters.
+   * @returns a promise resolving to the fetched deleted collections.
+   */
+  @action
+  fetchDeleted = async (options?: PaginationParams): Promise<Collection[]> =>
+    this.fetchNamedPage("list", {
+      ...options,
+      filters: [{ field: "deletedAt", operator: "isNotNull" }],
+    });
+
   get(id: string = ""): Collection | undefined {
     return this.getByIdOrUrlId(id);
   }
@@ -193,6 +241,20 @@ export default class CollectionsStore extends IndexedStore<Collection> {
   get archived(): Collection[] {
     return orderBy(this.orderedData, "archivedAt", "desc").filter(
       (c) => c.isArchived && !c.isDeleted
+    );
+  }
+
+  /**
+   * Soft-deleted collections ordered most recently deleted first.
+   *
+   * @returns list of deleted collections.
+   */
+  @computed
+  get deleted(): Collection[] {
+    return orderBy(
+      Array.from(this.data.values()).filter((c) => c.isDeleted),
+      "deletedAt",
+      "desc"
     );
   }
 
@@ -239,7 +301,45 @@ export default class CollectionsStore extends IndexedStore<Collection> {
   }
 
   async delete(collection: Collection) {
-    await super.delete(collection);
+    this.isSaving = true;
+
+    try {
+      const res = await client.post("/collections.delete", {
+        id: collection.id,
+      });
+
+      runInAction(() => {
+        const deletedAt =
+          (res?.data?.deletedAt as string | undefined) ??
+          new Date().toISOString();
+        const user = this.rootStore.auth.user ?? undefined;
+        const docsInCollection = this.rootStore.documents.inCollection(
+          collection.id
+        );
+
+        docsInCollection.forEach((doc) => {
+          if (!doc.publishedAt) {
+            doc.collectionId = null;
+          } else {
+            doc.deletedAt = deletedAt;
+            doc.deletedBy = user;
+          }
+          this.rootStore.policies.remove(doc.id);
+        });
+
+        this.remove(collection.id);
+
+        if (res?.data) {
+          this.add(res.data);
+        }
+        if (res?.policies) {
+          this.addPolicies(res.policies);
+        }
+      });
+    } finally {
+      this.isSaving = false;
+    }
+
     await this.rootStore.documents.fetchRecentlyUpdated();
     await this.rootStore.documents.fetchRecentlyViewed();
   }

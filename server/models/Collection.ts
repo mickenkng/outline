@@ -44,6 +44,7 @@ import {
   DefaultScope,
   AfterSave,
   AfterUpdate,
+  AfterDestroy,
 } from "sequelize-typescript";
 import isUUID from "validator/lib/isUUID";
 import type {
@@ -433,7 +434,7 @@ class Collection extends ParanoidModel<
     }
   }
 
-  @BeforeDestroy
+  @AfterDestroy
   static async deleteDocuments(model: Collection, ctx: HookContextFields) {
     const where = {
       teamId: model.teamId,
@@ -459,12 +460,15 @@ class Collection extends ParanoidModel<
     await Pin.destroy(pinOptions);
 
     // A bulk update rather than a destroy per document, so `deletedById` is
-    // written here instead of by the hook on ParanoidModel.
+    // written here instead of by the hook on ParanoidModel. Using the
+    // collection's exact `deletedAt` allows restoring only documents deleted
+    // alongside the collection.
+    const deletedAt = model.deletedAt ?? new Date();
     await Document.update(
       {
         lastModifiedById: ctx.auth.user.id,
         deletedById: ctx.auth.user.id,
-        deletedAt: new Date(),
+        deletedAt,
       },
       {
         transaction: ctx.transaction,
@@ -547,10 +551,12 @@ class Collection extends ParanoidModel<
     options: UpdateOptions<Collection>
   ) {
     if (
-      (model.index && model.changed("index")) ||
-      (!model.archivedAt && model.changed("archivedAt"))
+      model.index &&
+      (model.changed("index") ||
+        (!model.archivedAt && model.changed("archivedAt")) ||
+        (!model.deletedAt && model.changed("deletedAt")))
     ) {
-      model.index = await removeIndexCollision(model.teamId, model.index!, {
+      model.index = await removeIndexCollision(model.teamId, model.index, {
         transaction: options.transaction,
       });
     }
@@ -909,11 +915,14 @@ class Collection extends ParanoidModel<
    */
   static async accessibleWhere(
     user: User,
-    options: { transaction?: Transaction | null } = {}
+    options: { transaction?: Transaction | null; paranoid?: boolean } = {}
   ): Promise<WhereOptions<Collection>> {
     return {
       teamId: user.teamId,
-      id: await this.accessibleIds(user, { transaction: options.transaction }),
+      id: await this.accessibleIds(user, {
+        transaction: options.transaction,
+        paranoid: options.paranoid,
+      }),
     };
   }
 
@@ -944,7 +953,10 @@ class Collection extends ParanoidModel<
       where: {
         [Op.and]: [
           findOptions.where ?? {},
-          await this.accessibleWhere(ctx.auth.user, { transaction }),
+          await this.accessibleWhere(ctx.auth.user, {
+            transaction,
+            paranoid: findOptions.paranoid,
+          }),
         ],
       },
     });
@@ -970,7 +982,10 @@ class Collection extends ParanoidModel<
       where: {
         [Op.and]: [
           options.where ?? {},
-          await this.accessibleWhere(ctx.auth.user, { transaction }),
+          await this.accessibleWhere(ctx.auth.user, {
+            transaction,
+            paranoid: options.paranoid,
+          }),
         ],
       },
     });
@@ -1112,6 +1127,7 @@ class Collection extends ParanoidModel<
           await (this.constructor as typeof Collection).findByPk(this.id, {
             attributes: ["documentStructure"],
             includeDocumentStructure: true,
+            paranoid: false,
             rejectOnEmpty: true,
           })
         ).documentStructure,
@@ -1395,6 +1411,56 @@ class Collection extends ParanoidModel<
     }
 
     await document.destroy(toHookContext(ctx));
+
+    // Align co-deleted descendants with the root document's exact deletedAt
+    // timestamp so restoring the root also restores descendants deleted with it.
+    if (childDocumentIds.length && document.deletedAt) {
+      await Document.unscoped().update(
+        { deletedAt: document.deletedAt },
+        {
+          where: { id: childDocumentIds },
+          paranoid: false,
+          transaction,
+        }
+      );
+    }
+  };
+
+  /**
+   * Prunes `documentStructure` to retain only nodes whose IDs appear in
+   * `activeDocumentIds`, preserving existing ordering and hierarchy.
+   *
+   * @param activeDocumentIds set of active published document IDs to keep.
+   * @param options optional save and transaction options.
+   * @returns this collection.
+   */
+  pruneDocumentStructure = async (
+    activeDocumentIds: Set<string>,
+    options?: FindOptions & { save?: boolean }
+  ) => {
+    if (!this.documentStructure) {
+      return this;
+    }
+
+    const pruneNodes = (nodes: NavigationNode[]): NavigationNode[] =>
+      nodes
+        .filter((node) => activeDocumentIds.has(node.id))
+        .map((node) => ({
+          ...node,
+          children: pruneNodes(node.children ?? []),
+        }));
+
+    this.documentStructure = pruneNodes(this.documentStructure);
+    this.changed("documentStructure", true);
+
+    if (options?.save !== false) {
+      await this.save({
+        ...options,
+        fields: ["documentStructure"],
+      });
+    }
+
+    return this;
   };
 
   removeDocumentInStructure = async (

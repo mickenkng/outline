@@ -603,7 +603,7 @@ export function useDropToReorderUserMembership(getIndex?: () => string) {
  */
 export function useDropToArchive() {
   const accept = ["document", "collection"];
-  const { documents, collections, policies } = useStores();
+  const { documents, collections, policies, undo } = useStores();
   const { t } = useTranslation();
 
   return useDropRef<
@@ -623,11 +623,19 @@ export function useDropToArchive() {
 
       if (model) {
         await model.archive();
-        toast.success(
-          type === "collection"
-            ? t("Collection archived")
-            : t("Document archived")
-        );
+        undo.register({
+          message:
+            type === "collection"
+              ? t("Collection archived")
+              : t("Document archived"),
+          undoMessage:
+            type === "collection"
+              ? t("Collection restored")
+              : t("Document restored"),
+          undo: async () => {
+            await model.restore();
+          },
+        });
       }
     },
     canDrop: (item) => policies.abilities(item.id).archive,

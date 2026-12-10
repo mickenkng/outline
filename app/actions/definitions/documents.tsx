@@ -60,9 +60,9 @@ import { ProsemirrorHelper } from "~/models/helpers/ProsemirrorHelper";
 import DocumentPermanentDelete from "~/scenes/DocumentPermanentDelete";
 import DocumentPublish from "~/scenes/DocumentPublish";
 import DeleteDocumentsInTrash from "~/scenes/Trash/components/DeleteDocumentsInTrash";
-import ConfirmationDialog from "~/components/ConfirmationDialog";
 import { DialogTitle } from "~/components/DialogTitle";
 import { DocumentArchiveDialog } from "~/components/DocumentArchiveDialog";
+import { DocumentsBatchDeleteDialog } from "~/components/DocumentsBatchDeleteDialog";
 import DocumentCopy from "~/components/DocumentExplorer/DocumentCopy";
 import MarkdownIcon from "~/components/Icons/MarkdownIcon";
 import { ImportDocumentDialog } from "~/components/ImportDocumentDialog";
@@ -1459,16 +1459,34 @@ export const archiveDocument = createAction({
       content: (
         <DocumentArchiveDialog
           count={documents.length}
+          documents={documents}
           onSubmit={async (reason) => {
-            const succeeded = await performBatch(documents, (document) =>
-              document.archive({ reason })
+            const archivedDocuments: Document[] = [];
+            const succeeded = await performBatch(
+              documents,
+              async (document) => {
+                await document.archive({ reason });
+                archivedDocuments.push(document);
+              }
             );
             if (succeeded) {
-              toast.success(
-                documents.length === 1
-                  ? t("Document archived")
-                  : t("{{ count }} document archived", { count: succeeded })
-              );
+              stores.undo.register({
+                message:
+                  documents.length === 1
+                    ? t("Document archived")
+                    : t("{{ count }} document archived", { count: succeeded }),
+                undoMessage:
+                  documents.length === 1
+                    ? t("Document restored")
+                    : t("{{ count }} document restored", { count: succeeded }),
+                undo: async () => {
+                  for (const doc of archivedDocuments) {
+                    if (doc.isArchived || doc.isDeleted) {
+                      await doc.restore();
+                    }
+                  }
+                },
+              });
             }
           }}
         />
@@ -1488,7 +1506,13 @@ export const restoreDocument = createAction({
         ? context.stores.collections.get(document.collectionId)
         : undefined;
       const can = context.stores.policies.abilities(document.id);
-      return !!collection?.isActive && !!(can.restore || can.unarchive);
+      const canRestoreCollection =
+        !!collection?.isDeleted &&
+        !!context.stores.policies.abilities(collection.id).restore;
+      return (
+        (!!collection?.isActive || canRestoreCollection) &&
+        !!(can.restore || can.unarchive)
+      );
     }),
   perform: (context) =>
     performBatchOnActiveModels(
@@ -1505,7 +1529,19 @@ export const restoreDocument = createAction({
 });
 
 export const restoreDocumentToCollection = createActionWithChildren({
-  name: ({ t }) => `${t("Restore")}…`,
+  name: ({ t, activeDocumentId, stores }) => {
+    const document = activeDocumentId
+      ? stores.documents.get(activeDocumentId)
+      : undefined;
+    const collection = document?.collectionId
+      ? stores.collections.get(document.collectionId)
+      : undefined;
+    const canRestoreCollection =
+      !!collection?.isDeleted &&
+      !!stores.policies.abilities(collection.id).restore;
+
+    return canRestoreCollection ? `${t("Restore to")}…` : `${t("Restore")}…`;
+  },
   analyticsName: "Restore document",
   section: ActiveDocumentSection,
   icon: <RestoreIcon />,
@@ -1575,7 +1611,7 @@ export const deleteDocument = createAction({
     }
 
     // A single document uses the richer delete dialog (permanent delete, child
-    // handling); multiple documents use a simple confirmation to move to trash.
+    // handling); multiple documents use a confirmation showing the full tree.
     if (documents.length === 1) {
       const document = documents[0];
       stores.dialogs.openModal({
@@ -1600,23 +1636,36 @@ export const deleteDocument = createAction({
     stores.dialogs.openModal({
       title: t("Delete {{ count }} documents", { count: documents.length }),
       content: (
-        <ConfirmationDialog
-          danger
-          submitText={t("Delete")}
-          savingText={`${t("Deleting")}…`}
+        <DocumentsBatchDeleteDialog
+          documents={documents}
           onSubmit={async () => {
-            const succeeded = await performBatch(documents, (document) =>
-              document.delete()
+            const deletedDocuments: Document[] = [];
+            const succeeded = await performBatch(
+              documents,
+              async (document) => {
+                await document.delete();
+                deletedDocuments.push(document);
+              }
             );
             if (succeeded) {
-              toast.success(
-                t("{{ count }} document moved to trash", { count: succeeded })
-              );
+              stores.undo.register({
+                message: t("{{ count }} document moved to trash", {
+                  count: succeeded,
+                }),
+                undoMessage: t("{{ count }} document restored", {
+                  count: succeeded,
+                }),
+                undo: async () => {
+                  for (const doc of deletedDocuments) {
+                    if (doc.isDeleted || doc.isArchived) {
+                      await doc.restore();
+                    }
+                  }
+                },
+              });
             }
           }}
-        >
-          {t("Deleting these documents will move them to the trash.")}
-        </ConfirmationDialog>
+        />
       ),
     });
   },

@@ -1588,7 +1588,7 @@ class Document extends ArchivableModel<
     return this;
   };
 
-  // Restore an archived document back to being visible to the team
+  // Restore an archived or deleted document back to being visible to the team
   restoreTo = async (
     ctx: Context,
     { collectionId }: { collectionId: string }
@@ -1620,23 +1620,19 @@ class Document extends ArchivableModel<
       }
     }
 
+    if (this.deletedAt) {
+      await this.restoreDeletedWithChildren(ctx, { collectionId });
+    }
+
+    if (this.archivedAt) {
+      await this.restoreArchivedWithChildren(ctx, { collectionId });
+    }
+
     if (this.publishedAt && collection?.isActive) {
       await collection.addDocumentToStructure(this, undefined, {
         includeArchived: true,
         transaction,
       });
-    }
-
-    if (this.deletedAt) {
-      await this.restore({ transaction });
-      this.deprecatedReason = null;
-      this.changed("deprecatedReason", true);
-      this.collectionId = collectionId;
-      await this.saveWithCtx(ctx, undefined, { name: "restore" });
-    }
-
-    if (this.archivedAt) {
-      await this.restoreArchivedWithChildren(ctx, { collectionId });
     }
 
     if (this.collection && collection) {
@@ -1788,6 +1784,53 @@ class Document extends ArchivableModel<
     color: isNil(this.color) ? undefined : this.color,
     children,
   });
+
+  private restoreDeletedWithChildren = async (
+    ctx: Context,
+    { collectionId }: { collectionId: string }
+  ) => {
+    const { user } = ctx.auth;
+    const { transaction } = ctx;
+    const deletedAt = this.deletedAt;
+
+    const restoreChildren = async (parentDocumentId: string) => {
+      if (!deletedAt) {
+        return;
+      }
+
+      const childDocuments = await (this.constructor as typeof Document)
+        .unscoped()
+        .findAll({
+          where: {
+            teamId: this.teamId,
+            parentDocumentId,
+            deletedAt,
+          },
+          paranoid: false,
+          transaction,
+        });
+
+      for (const child of childDocuments) {
+        await restoreChildren(child.id);
+        await child.restore({ transaction });
+        child.deprecatedReason = null;
+        child.changed("deprecatedReason", true);
+        child.lastModifiedById = user.id;
+        child.updatedBy = user;
+        child.collectionId = collectionId;
+        await child.save({ transaction });
+      }
+    };
+
+    await restoreChildren(this.id);
+    await this.restore({ transaction });
+    this.deprecatedReason = null;
+    this.changed("deprecatedReason", true);
+    this.lastModifiedById = user.id;
+    this.updatedBy = user;
+    this.collectionId = collectionId;
+    return this.saveWithCtx(ctx, undefined, { name: "restore" });
+  };
 
   private restoreArchivedWithChildren = async (
     ctx: Context,

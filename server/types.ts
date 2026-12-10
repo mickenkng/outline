@@ -402,6 +402,10 @@ export type CollectionEvent = BaseEvent<Collection> & {
     | "collections.move"
     | "collections.permission_changed";
   collectionId: string;
+  data?: {
+    restoreDocuments?: boolean;
+    previousDeletedAt?: Date | string | null;
+  };
 };
 
 export type GroupUserEvent = BaseEvent<UserMembership> & {

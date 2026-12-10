@@ -1,9 +1,9 @@
-import { ArchiveIcon } from "outline-icons";
+import { ArchiveIcon, TrashIcon } from "outline-icons";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
 import type Collection from "~/models/Collection";
 import CollectionIcon from "~/components/Icons/CollectionIcon";
-import { archivePath, collectionPath } from "~/utils/routeHelpers";
+import { archivePath, collectionPath, trashPath } from "~/utils/routeHelpers";
 import Breadcrumb from "./Breadcrumb";
 import { createInternalLinkAction } from "~/actions";
 import { ActiveCollectionSection } from "~/actions/sections";
@@ -18,10 +18,17 @@ export const CollectionBreadcrumb: React.FC<Props> = ({ collection }) => {
   const actions = React.useMemo(
     () => [
       createInternalLinkAction({
+        name: t("Trash"),
+        section: ActiveCollectionSection,
+        icon: <TrashIcon />,
+        visible: collection.isDeleted,
+        to: trashPath(),
+      }),
+      createInternalLinkAction({
         name: t("Archive"),
         section: ActiveCollectionSection,
         icon: <ArchiveIcon />,
-        visible: collection.isArchived,
+        visible: collection.isArchived && !collection.isDeleted,
         to: archivePath(),
       }),
       createInternalLinkAction({

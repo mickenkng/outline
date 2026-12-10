@@ -228,11 +228,17 @@ const DocumentMeta: React.FC<Props> = ({
       ) : (
         content
       )}
-      {showCollection && collection && (
+      {showCollection && (collection || document.isCollectionDeleted) && (
         <span>
           &nbsp;{t("in")}&nbsp;
           <Strong>
-            <DocumentBreadcrumb document={document} maxDepth={1} onlyText />
+            <DocumentBreadcrumb
+              document={document}
+              maxDepth={
+                document.isDeleted || document.isArchived ? undefined : 1
+              }
+              onlyText
+            />
           </Strong>
         </span>
       )}

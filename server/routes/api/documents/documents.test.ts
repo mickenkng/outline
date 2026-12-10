@@ -6140,10 +6140,103 @@ describe("#documents.restore", () => {
     expect(body.data.collectionId).toEqual(anotherCollection.id);
   });
 
-  it("should not allow restore of documents to a deleted collection", async () => {
+  it("should restore deleted collection and ancestor structure path when restoring a note from a deleted collection", async () => {
     const team = await buildTeam();
     const user = await buildUser({ teamId: team.id });
     const collection = await buildCollection({
+      userId: user.id,
+      teamId: team.id,
+    });
+    // Ensure another collection exists so deleting collection succeeds.
+    await buildCollection({ userId: user.id, teamId: team.id });
+
+    const rootDoc = await buildDocument({
+      userId: user.id,
+      collectionId: collection.id,
+      teamId: team.id,
+      title: "Root",
+    });
+    const parentDoc = await buildDocument({
+      userId: user.id,
+      collectionId: collection.id,
+      parentDocumentId: rootDoc.id,
+      teamId: team.id,
+      title: "Parent",
+    });
+    const targetDoc = await buildDocument({
+      userId: user.id,
+      collectionId: collection.id,
+      parentDocumentId: parentDoc.id,
+      teamId: team.id,
+      title: "Target",
+    });
+    const siblingDoc = await buildDocument({
+      userId: user.id,
+      collectionId: collection.id,
+      parentDocumentId: rootDoc.id,
+      teamId: team.id,
+      title: "Sibling",
+    });
+    const otherRootDoc = await buildDocument({
+      userId: user.id,
+      collectionId: collection.id,
+      teamId: team.id,
+      title: "Other Root",
+    });
+
+    await withContext(user, (ctx) => collection.destroyWithCtx(ctx));
+
+    const res = await server.post("/api/documents.restore", user, {
+      body: {
+        id: targetDoc.id,
+      },
+    });
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(body.data.deletedAt).toEqual(null);
+    expect(body.data.collectionId).toEqual(collection.id);
+    expect(body.data.parentDocumentId).toEqual(parentDoc.id);
+
+    await Promise.all([
+      collection.reload({ paranoid: false }),
+      rootDoc.reload({ paranoid: false }),
+      parentDoc.reload({ paranoid: false }),
+      targetDoc.reload({ paranoid: false }),
+      siblingDoc.reload({ paranoid: false }),
+      otherRootDoc.reload({ paranoid: false }),
+    ]);
+
+    expect(collection.deletedAt).toBeNull();
+    expect(rootDoc.deletedAt).toBeNull();
+    expect(parentDoc.deletedAt).toBeNull();
+    expect(targetDoc.deletedAt).toBeNull();
+    // Unrelated documents from the deleted collection remain in Trash.
+    expect(siblingDoc.deletedAt).not.toBeNull();
+    expect(otherRootDoc.deletedAt).not.toBeNull();
+
+    // Collection structure should contain the path Root -> Parent -> Target only.
+    const reloaded = await Collection.findByPk(collection.id, {
+      includeDocumentStructure: true,
+      rejectOnEmpty: true,
+    });
+    expect(reloaded.documentStructure?.map((n) => n.id)).toEqual([rootDoc.id]);
+    expect(reloaded.documentStructure?.[0].children.map((n) => n.id)).toEqual([
+      parentDoc.id,
+    ]);
+    expect(
+      reloaded.documentStructure?.[0].children[0].children.map((n) => n.id)
+    ).toEqual([targetDoc.id]);
+  });
+
+  it("should not allow restore of documents to a different deleted collection", async () => {
+    const team = await buildTeam();
+    const user = await buildUser({ teamId: team.id });
+    const collection = await buildCollection({
+      userId: user.id,
+      teamId: team.id,
+    });
+    const otherDeletedCollection = await buildCollection({
       userId: user.id,
       teamId: team.id,
     });
@@ -6153,12 +6246,12 @@ describe("#documents.restore", () => {
       teamId: team.id,
     });
     await withContext(user, (ctx) => document.destroyWithCtx(ctx));
-    await collection.destroy({ hooks: false });
+    await otherDeletedCollection.destroy({ hooks: false });
 
     const res = await server.post("/api/documents.restore", user, {
       body: {
         id: document.id,
-        collectionId: collection.id,
+        collectionId: otherDeletedCollection.id,
       },
     });
     const body = await res.json();
@@ -6167,6 +6260,63 @@ describe("#documents.restore", () => {
     expect(body.message).toEqual(
       "Unable to restore, the collection may have been deleted or archived"
     );
+  });
+
+  it("should restore co-deleted nested children when restoring a deleted parent document", async () => {
+    const user = await buildUser();
+    const collection = await buildCollection({
+      userId: user.id,
+      teamId: user.teamId,
+    });
+    const parent = await buildDocument({
+      userId: user.id,
+      teamId: user.teamId,
+      collectionId: collection.id,
+      title: "Parent",
+    });
+    const child = await buildDocument({
+      userId: user.id,
+      teamId: user.teamId,
+      collectionId: collection.id,
+      parentDocumentId: parent.id,
+      title: "Child",
+    });
+    const grandchild = await buildDocument({
+      userId: user.id,
+      teamId: user.teamId,
+      collectionId: collection.id,
+      parentDocumentId: child.id,
+      title: "Grandchild",
+    });
+
+    await withContext(user, (ctx) => parent.destroyWithCtx(ctx));
+
+    const res = await server.post("/api/documents.restore", user, {
+      body: { id: parent.id },
+    });
+    expect(res.status).toEqual(200);
+
+    await Promise.all([
+      parent.reload({ paranoid: false }),
+      child.reload({ paranoid: false }),
+      grandchild.reload({ paranoid: false }),
+    ]);
+
+    expect(parent.deletedAt).toBeNull();
+    expect(child.deletedAt).toBeNull();
+    expect(grandchild.deletedAt).toBeNull();
+
+    const reloaded = await Collection.findByPk(collection.id, {
+      includeDocumentStructure: true,
+      rejectOnEmpty: true,
+    });
+    expect(reloaded.documentStructure?.map((n) => n.id)).toEqual([parent.id]);
+    expect(reloaded.documentStructure?.[0].children.map((n) => n.id)).toEqual([
+      child.id,
+    ]);
+    expect(
+      reloaded.documentStructure?.[0].children[0].children.map((n) => n.id)
+    ).toEqual([grandchild.id]);
   });
 
   it("should not allow restore of documents to an archived collection", async () => {

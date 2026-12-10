@@ -450,12 +450,23 @@ export default class WebsocketsProcessor {
           event.name === "collections.archive"
             ? event.changes?.attributes.archivedAt
             : event.changes?.previous.archivedAt;
+        const deletedAt =
+          event.name === "collections.restore"
+            ? (event.data?.previousDeletedAt ??
+              event.changes?.previous.deletedAt)
+            : undefined;
+        const restoreDocuments =
+          event.name === "collections.restore"
+            ? (event.data?.restoreDocuments ?? true)
+            : undefined;
 
         return socketio
           .to(this.getCollectionEventChannels(event, collection))
           .emit(event.name, {
             id: event.collectionId,
             archivedAt,
+            deletedAt,
+            restoreDocuments,
           });
       }
 

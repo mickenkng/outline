@@ -30,6 +30,7 @@ import StarsStore from "./StarsStore";
 import SubscriptionsStore from "./SubscriptionsStore";
 import TemplatesStore from "./TemplatesStore";
 import UiStore from "./UiStore";
+import UndoStore from "./UndoStore";
 import UnfurlsStore from "./UnfurlsStore";
 import UserMembershipsStore from "./UserMembershipsStore";
 import UsersStore from "./UsersStore";
@@ -63,6 +64,7 @@ export default class RootStore {
   searches: SearchesStore;
   shares: SharesStore;
   ui: UiStore;
+  undo: UndoStore;
   unfurls: UnfurlsStore;
   stars: StarsStore;
   subscriptions: SubscriptionsStore;
@@ -110,6 +112,7 @@ export default class RootStore {
     this.registerStore(DocumentPresenceStore, "presence");
     this.registerStore(DialogsStore, "dialogs");
     this.registerStore(UiStore, "ui");
+    this.registerStore(UndoStore, "undo");
 
     // AuthStore must be initialized last as it makes use of the other stores.
     this.registerStore(AuthStore, "auth");

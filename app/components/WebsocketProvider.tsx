@@ -525,22 +525,48 @@ function useCollectionHandlers() {
 
     socket.on(
       "collections.restore",
-      async (event: PartialExcept<Collection, "id">) => {
+      async (
+        event: PartialExcept<Collection, "id"> & {
+          deletedAt?: string | null;
+          restoreDocuments?: boolean;
+        }
+      ) => {
         const collectionId = event.id;
-        documents
-          .archivedInCollection(collectionId, {
-            archivedAt: event.archivedAt as string,
-          })
-          .forEach(
-            action((doc) => {
-              doc.archivedAt = null;
-              policies.remove(doc.id);
+        if (event.archivedAt) {
+          documents
+            .archivedInCollection(collectionId, {
+              archivedAt: event.archivedAt as string,
             })
-          );
+            .forEach(
+              action((doc) => {
+                doc.archivedAt = null;
+                policies.remove(doc.id);
+              })
+            );
+        }
 
-        // Fetch collection to update policies
+        if (event.deletedAt && event.restoreDocuments !== false) {
+          documents.orderedData
+            .filter(
+              (doc) =>
+                doc.collectionId === collectionId &&
+                doc.deletedAt === event.deletedAt
+            )
+            .forEach(
+              action((doc) => {
+                doc.deletedAt = undefined;
+                doc.deletedBy = undefined;
+                policies.remove(doc.id);
+              })
+            );
+        }
+
+        // Fetch collection and its document structure to update policies and tree.
         try {
-          await collections.fetch(collectionId, { force: true });
+          const collection = await collections.fetch(collectionId, {
+            force: true,
+          });
+          await collection?.fetchDocuments({ force: true });
         } catch (err) {
           Logger.error(
             "Failed to fetch collection after restore",

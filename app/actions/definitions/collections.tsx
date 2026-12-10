@@ -25,9 +25,9 @@ import { toast } from "sonner";
 import Collection from "~/models/Collection";
 import { CollectionEdit } from "~/components/Collection/CollectionEdit";
 import { CollectionNew } from "~/components/Collection/CollectionNew";
+import { CollectionArchiveDialog } from "~/components/CollectionArchiveDialog";
 import CollectionDeleteDialog from "~/components/CollectionDeleteDialog";
 import CollectionDuplicateDialog from "~/components/CollectionDuplicateDialog";
-import ConfirmationDialog from "~/components/ConfirmationDialog";
 import { DialogTitle } from "~/components/DialogTitle";
 import DynamicCollectionIcon from "~/components/Icons/CollectionIcon";
 import { ImportDocumentDialog } from "~/components/ImportDocumentDialog";
@@ -450,18 +450,19 @@ export const archiveCollection = createAction({
     stores.dialogs.openModal({
       title: <DialogTitle title={t("Archive collection")} model={collection} />,
       content: (
-        <ConfirmationDialog
+        <CollectionArchiveDialog
+          collection={collection}
           onSubmit={async () => {
             await collection.archive();
-            toast.success(t("Collection archived"));
+            stores.undo.register({
+              message: t("Collection archived"),
+              undoMessage: t("Collection restored"),
+              undo: async () => {
+                await collection.restore();
+              },
+            });
           }}
-          submitText={t("Archive")}
-          savingText={`${t("Archiving")}…`}
-        >
-          {t(
-            "Archiving this collection will also archive all documents within it. Documents from the collection will no longer be visible in search results."
-          )}
-        </ConfirmationDialog>
+        />
       ),
     });
   },

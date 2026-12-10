@@ -30,6 +30,7 @@ export default class SearchIndexProcessor extends BaseProcessor {
     "collections.create",
     "collections.update",
     "collections.delete",
+    "collections.restore",
     "comments.create",
     "comments.update",
     "comments.delete",
@@ -98,7 +99,8 @@ export default class SearchIndexProcessor extends BaseProcessor {
       }
 
       case "collections.create":
-      case "collections.update": {
+      case "collections.update":
+      case "collections.restore": {
         const collection = await Collection.findByPk(
           (event as CollectionEvent).collectionId
         );

@@ -51,6 +51,7 @@ import type { Context } from "@server/types";
 import { toHookContext } from "@server/context";
 import { RateLimiterStrategy } from "@server/utils/RateLimiter";
 import { collectionIndexing } from "@server/utils/indexing";
+import removeIndexCollision from "@server/utils/removeIndexCollision";
 import { QueryHelper } from "@server/storage/QueryHelper";
 import pagination from "../middlewares/pagination";
 import * as T from "./schema";
@@ -164,6 +165,7 @@ router.post(
     const collection = await Collection.findByPk(id, {
       userId: user.id,
       includeArchivedBy: true,
+      paranoid: false,
       rejectOnEmpty: true,
     });
 
@@ -185,6 +187,7 @@ router.post(
     const { user } = ctx.auth;
     const collection = await Collection.findByPk(id, {
       userId: user.id,
+      paranoid: false,
     });
 
     authorize(user, "readDocument", collection);
@@ -794,13 +797,7 @@ router.post(
     const where: WhereOptions<Collection> & {
       [Op.and]: WhereOptions<Collection>[];
     } = {
-      [Op.and]: [
-        {
-          deletedAt: {
-            [Op.eq]: null,
-          },
-        },
-      ],
+      [Op.and]: [],
     };
 
     // The schema rejects callers that combine `filters` with the deprecated
@@ -819,8 +816,20 @@ router.post(
     const includeArchived =
       filter !== undefined && hasFieldInFilter(filter, "archivedAt");
 
-    // Exclude archived collections unless the caller targets archivedAt.
-    if (statusFilter === undefined && !includeArchived) {
+    // Results can contain deleted collections once the caller targets deletedAt.
+    const includeDeleted =
+      filter !== undefined && hasFieldInFilter(filter, "deletedAt");
+
+    if (!includeDeleted) {
+      where[Op.and].push({
+        deletedAt: {
+          [Op.eq]: null,
+        },
+      });
+    }
+
+    // Exclude archived collections unless the caller targets archivedAt or deletedAt.
+    if (statusFilter === undefined && !includeArchived && !includeDeleted) {
       where[Op.and].push({ archivedAt: { [Op.eq]: null } });
     }
 
@@ -828,9 +837,10 @@ router.post(
       where[Op.and].push(buildWhere<Collection>(filter));
     }
 
-    // Admins can restore any archived collection, including private ones they
-    // are not a member of, so they must be able to see them listed.
-    const isAdminListing = user.isAdmin && (includeListOnly || includeArchived);
+    // Admins can restore any archived or deleted collection, including private
+    // ones they are not a member of, so they must be able to see them listed.
+    const isAdminListing =
+      user.isAdmin && (includeListOnly || includeArchived || includeDeleted);
     if (isAdminListing) {
       where[Op.and].push({
         teamId: user.teamId,
@@ -840,10 +850,13 @@ router.post(
 
     const findOptions: FindOptions<Collection> = {
       where,
-      order: [
-        Sequelize.literal('"collection"."index" collate "C"'),
-        ["updatedAt", "DESC"],
-      ],
+      paranoid: !includeDeleted,
+      order: includeDeleted
+        ? [["deletedAt", "DESC"]]
+        : [
+            Sequelize.literal('"collection"."index" collate "C"'),
+            ["updatedAt", "DESC"],
+          ],
       offset: ctx.state.pagination.offset,
       limit: ctx.state.pagination.limit,
       transaction,
@@ -859,21 +872,28 @@ router.post(
               ...(includeArchived ? ["withArchivedBy"] : []),
             ],
           }),
-          Collection.unsafeCount({ where, transaction }),
+          Collection.unsafeCount({
+            where,
+            paranoid: !includeDeleted,
+            transaction,
+          }),
         ])
       : await Promise.all([
           Collection.findAllWithCtx(ctx, {
             ...findOptions,
             includeArchivedBy: includeArchived,
           }),
-          Collection.countWithCtx(ctx, { where }),
+          Collection.countWithCtx(ctx, {
+            where,
+            paranoid: !includeDeleted,
+          }),
         ]);
 
     const nullIndex = collections.findIndex(
       (collection) => collection.index === null
     );
 
-    if (nullIndex !== -1) {
+    if (nullIndex !== -1 && !includeDeleted) {
       const indexedCollections = await collectionIndexing(user.teamId, {
         transaction,
       });
@@ -917,6 +937,8 @@ router.post(
 
     ctx.body = {
       success: true,
+      data: await presentCollection(ctx, collection),
+      policies: presentPolicies(user, [collection]),
     };
   }
 );
@@ -965,38 +987,94 @@ router.post(
     let collection = await Collection.findByPk(id, {
       userId: user.id,
       includeDocumentStructure: true,
+      paranoid: false,
       rejectOnEmpty: true,
       transaction,
     });
 
     authorize(user, "restore", collection);
 
-    await Document.update(
-      {
-        lastModifiedById: user.id,
-        archivedAt: null,
-        deprecatedReason: null,
-      },
-      {
-        where: {
-          collectionId: collection.id,
-          teamId: user.teamId,
-          archivedAt: collection.archivedAt,
+    const { deletedAt, archivedAt } = collection;
+
+    if (deletedAt) {
+      await collection.restore({ transaction });
+      await Document.unscoped().update(
+        {
+          lastModifiedById: user.id,
+          deletedAt: null,
+          deletedById: null,
+          deprecatedReason: null,
         },
-        transaction,
-      }
-    );
+        {
+          where: {
+            collectionId: collection.id,
+            teamId: user.teamId,
+            deletedAt,
+          },
+          paranoid: false,
+          transaction,
+        }
+      );
+    }
+
+    if (archivedAt) {
+      await Document.update(
+        {
+          lastModifiedById: user.id,
+          archivedAt: null,
+          deprecatedReason: null,
+        },
+        {
+          where: {
+            collectionId: collection.id,
+            teamId: user.teamId,
+            archivedAt,
+          },
+          transaction,
+        }
+      );
+    }
 
     collection.archivedAt = null;
     collection.archivedById = null;
     collection.deprecatedReason = null;
     collection.changed("deprecatedReason", true);
+    if (deletedAt && collection.index) {
+      collection.index = await removeIndexCollision(
+        collection.teamId,
+        collection.index,
+        { transaction }
+      );
+    }
     collection = await collection.saveWithCtx(ctx, undefined, {
       name: "restore",
+      data: {
+        restoreDocuments: true,
+        previousDeletedAt: deletedAt,
+      },
     });
 
+    if (deletedAt) {
+      // Prune any documents that were permanently deleted while the collection
+      // was in trash so documentStructure only contains active published docs.
+      const activeDocs = await Document.unsafeFindAll({
+        scope: "published",
+        attributes: ["id"],
+        where: {
+          teamId: collection.teamId,
+          collectionId: collection.id,
+          archivedAt: { [Op.is]: null },
+        },
+        transaction,
+      });
+      await collection.pruneDocumentStructure(
+        new Set(activeDocs.map((doc) => doc.id)),
+        { transaction }
+      );
+    }
+
     ctx.body = {
-      data: await presentCollection(ctx, collection!),
+      data: await presentCollection(ctx, collection),
       policies: presentPolicies(user, [collection]),
     };
   }

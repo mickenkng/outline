@@ -9,7 +9,6 @@ import {
   EditIcon,
   CommentIcon,
   LinkIcon,
-  PlusIcon,
 } from "outline-icons";
 import { NodeSelection } from "prosemirror-state";
 import { isNodeActive } from "@shared/editor/queries/isNodeActive";
@@ -105,17 +104,6 @@ export default function imageMenuItems(
       icon: <AlignFullWidthIcon />,
       active: isFullWidthAligned,
       visible: !isEmptyDiagram(state) && !isInlineIcon,
-    },
-    {
-      name: "addImageToRow",
-      tooltip: t("Add image to row"),
-      icon: <PlusIcon />,
-      visible:
-        !isEmptyDiagram(state) &&
-        !isInlineIcon &&
-        !isLeftAligned(state) &&
-        !isRightAligned(state) &&
-        !isFullWidthAligned(state),
     },
     {
       name: "separator",

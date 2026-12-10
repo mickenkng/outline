@@ -252,6 +252,16 @@ export type DocumentMovedEvent = BaseEvent<Document> & {
   };
 };
 
+export type DocumentPermissionChangedEvent = BaseEvent<Document> & {
+  name: "documents.permission_changed";
+  documentId: string;
+  collectionId?: string | null;
+  data: {
+    inheritCollectionPermissions: boolean;
+    documentIds: string[];
+  };
+};
+
 export type DocumentEvent = BaseEvent<Document> &
   (
     | {
@@ -299,6 +309,7 @@ export type DocumentEvent = BaseEvent<Document> &
         createdAt: string;
       }
     | DocumentMovedEvent
+    | DocumentPermissionChangedEvent
     | AccessRequestEvent
   );
 

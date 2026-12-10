@@ -24,8 +24,7 @@ import {
   BeforeDestroy,
   BeforeUpdate,
 } from "sequelize-typescript";
-import type { DocumentPermission } from "@shared/types";
-import { CollectionPermission } from "@shared/types";
+import { CollectionPermission, DocumentPermission } from "@shared/types";
 import { ValidationError } from "@server/errors";
 import { LockHelper } from "@server/storage/LockHelper";
 import { afterCommit } from "@server/storage/transaction";
@@ -308,12 +307,15 @@ class UserMembership extends IdModel<
   ) {
     if (
       model.permission === CollectionPermission.Admin ||
-      model.previous("permission") !== CollectionPermission.Admin ||
-      !model.collectionId
+      model.previous("permission") !== CollectionPermission.Admin
     ) {
       return;
     }
-    await this.validateLastAdminPermission(model, ctx);
+    if (model.collectionId) {
+      await this.validateLastAdminPermission(model, ctx);
+    } else if (model.documentId && !model.sourceId) {
+      await this.validateLastDocumentAdminPermission(model, ctx);
+    }
   }
 
   @BeforeDestroy
@@ -322,13 +324,14 @@ class UserMembership extends IdModel<
     ctx: HookContextFields
   ) {
     // Only check for last admin permission if this permission is admin
-    if (
-      model.permission !== CollectionPermission.Admin ||
-      !model.collectionId
-    ) {
+    if (model.permission !== CollectionPermission.Admin) {
       return;
     }
-    await this.validateLastAdminPermission(model, ctx);
+    if (model.collectionId) {
+      await this.validateLastAdminPermission(model, ctx);
+    } else if (model.documentId && !model.sourceId) {
+      await this.validateLastDocumentAdminPermission(model, ctx);
+    }
   }
 
   @AfterUpdate
@@ -502,6 +505,50 @@ class UserMembership extends IdModel<
     ]);
 
     if (userMemberships === 1 && groupMemberships === 0) {
+      throw ValidationError(
+        "At least one user or group must have manage permissions"
+      );
+    }
+  }
+
+  private static async validateLastDocumentAdminPermission(
+    model: UserMembership,
+    { transaction }: HookContextFields
+  ) {
+    const document = await Document.unscoped().findByPk(model.documentId!, {
+      attributes: ["id", "inheritCollectionPermissions"],
+      transaction,
+    });
+
+    if (!document || document.inheritCollectionPermissions) {
+      return;
+    }
+
+    // Both models guard the same invariant, so they share one lock name.
+    await LockHelper.acquire(
+      model.sequelize,
+      `documentAdmins:${model.documentId}`,
+      transaction
+    );
+
+    const [userMemberships, groupMemberships] = await Promise.all([
+      this.count({
+        where: {
+          documentId: model.documentId,
+          permission: DocumentPermission.Admin,
+        },
+        transaction,
+      }),
+      GroupMembership.count({
+        where: {
+          documentId: model.documentId,
+          permission: DocumentPermission.Admin,
+        },
+        transaction,
+      }),
+    ]);
+
+    if (userMemberships <= 1 && groupMemberships === 0) {
       throw ValidationError(
         "At least one user or group must have manage permissions"
       );

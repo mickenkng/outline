@@ -38,6 +38,7 @@ export default class NotificationsRevokeProcessor extends BaseProcessor {
     "documents.remove_user",
     "documents.remove_group",
     "documents.move",
+    "documents.permission_changed",
     "documents.restore",
     "documents.unarchive",
     "groups.remove_user",
@@ -91,6 +92,15 @@ export default class NotificationsRevokeProcessor extends BaseProcessor {
           event.documentId,
           event.data.documentIds
         );
+
+      case "documents.permission_changed":
+        if (!event.data.inheritCollectionPermissions) {
+          return this.handleDocumentMoved(
+            event.documentId,
+            event.data.documentIds
+          );
+        }
+        return;
 
       case "documents.restore":
       case "documents.unarchive":

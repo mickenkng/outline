@@ -1,9 +1,15 @@
 import { difference } from "es-toolkit";
-import type { DocumentPreferences, TextEditMode } from "@shared/types";
+import {
+  DocumentPermission,
+  type DocumentPreferences,
+  type TextEditMode,
+} from "@shared/types";
+import { toHookContext } from "@server/context";
 import { DocumentConflictError, ValidationError } from "@server/errors";
-import { Document } from "@server/models";
+import { Document, Event, UserMembership } from "@server/models";
 import { DocumentHelper } from "@server/models/helpers/DocumentHelper";
 import { TextHelper } from "@server/models/helpers/TextHelper";
+import { can } from "@server/policies";
 import type { Context } from "@server/types";
 
 type Props = {
@@ -27,6 +33,8 @@ type Props = {
   preferences?: DocumentPreferences | null;
   /** Whether insights should be visible on the document */
   insightsEnabled?: boolean;
+  /** Whether the document inherits permissions from its parent collection */
+  inheritCollectionPermissions?: boolean;
   /** The edit mode: "replace", "append", "prepend", or "patch" */
   editMode?: TextEditMode;
   /** The document revision the changes are based on, the update is rejected if it no longer matches */
@@ -63,6 +71,7 @@ export default async function documentUpdater(
     fullWidth,
     preferences,
     insightsEnabled,
+    inheritCollectionPermissions,
     editMode,
     findText,
     lastRevision,
@@ -76,6 +85,33 @@ export default async function documentUpdater(
   const { transaction } = ctx;
   const cId = collectionId || document.collectionId;
   const previousOwnerIds = document.ownerIds ?? [];
+  const permissionInheritanceChanged =
+    inheritCollectionPermissions !== undefined &&
+    inheritCollectionPermissions !== document.inheritCollectionPermissions;
+
+  if (permissionInheritanceChanged && inheritCollectionPermissions) {
+    if (document.parentDocumentId) {
+      const parentDocument = await Document.unscoped().findByPk(
+        document.parentDocumentId,
+        {
+          attributes: ["inheritCollectionPermissions"],
+          transaction,
+        }
+      );
+
+      if (parentDocument && !parentDocument.inheritCollectionPermissions) {
+        throw ValidationError(
+          "Cannot inherit collection permissions while a parent document has restricted access"
+        );
+      }
+    }
+
+    if (user.isGuest || !can(user, "readDocument", document.collection)) {
+      throw ValidationError(
+        "You must have access to the collection to inherit its permissions"
+      );
+    }
+  }
 
   if (ownerIds) {
     await document.setOwnerIds(ctx, ownerIds);
@@ -89,6 +125,7 @@ export default async function documentUpdater(
     templateId: templateId || undefined,
     fullWidth,
     insightsEnabled,
+    inheritCollectionPermissions,
   });
   if (preferences) {
     document.preferences = {
@@ -167,6 +204,69 @@ export default async function documentUpdater(
     await document.saveWithCtx(ctx);
   }
 
+  if (permissionInheritanceChanged) {
+    if (!inheritCollectionPermissions) {
+      // Ensure the acting user has a direct manage membership on the document
+      // (and its published descendants) so it cannot become inaccessible.
+      const existingMembership = await UserMembership.findOneForUpdate(
+        { documentId: document.id, userId: user.id },
+        { transaction }
+      );
+
+      if (!existingMembership) {
+        await UserMembership.create(
+          {
+            documentId: document.id,
+            userId: user.id,
+            permission: DocumentPermission.Admin,
+            createdById: user.id,
+          },
+          toHookContext(ctx)
+        );
+      } else if (
+        existingMembership.permission !== DocumentPermission.Admin ||
+        existingMembership.sourceId
+      ) {
+        const wasSourced = !!existingMembership.sourceId;
+        existingMembership.permission = DocumentPermission.Admin;
+        existingMembership.sourceId = null;
+        await existingMembership.save(toHookContext(ctx));
+
+        if (wasSourced) {
+          await UserMembership.recreateSourcedMemberships(existingMembership, {
+            transaction,
+          });
+        }
+      }
+    }
+
+    const childDocumentIds = await document.findAllChildDocumentIds(undefined, {
+      transaction,
+      paranoid: false,
+    });
+
+    if (childDocumentIds.length > 0) {
+      await Document.update(
+        { inheritCollectionPermissions },
+        {
+          where: { id: childDocumentIds },
+          transaction,
+          silent: true,
+        }
+      );
+    }
+
+    await Event.createFromContext(ctx, {
+      name: "documents.permission_changed",
+      documentId: document.id,
+      collectionId: document.collectionId,
+      data: {
+        inheritCollectionPermissions: !!inheritCollectionPermissions,
+        documentIds: [document.id, ...childDocumentIds],
+      },
+    });
+  }
+
   if (document.ownerIds !== previousOwnerIds) {
     await document.grantOwnerAccess(
       ctx,
@@ -174,10 +274,13 @@ export default async function documentUpdater(
     );
   }
 
-  // Publishing can move the document to another collection, and the save
-  // hooks can attach a collection that has no membership data. Reload in
-  // those cases so that policies stay accurate.
-  if (publish || document.collection !== collection) {
+  // Publishing or changing permission inheritance can affect collection and
+  // membership data. Reload in those cases so that policies stay accurate.
+  if (
+    publish ||
+    permissionInheritanceChanged ||
+    document.collection !== collection
+  ) {
     return await Document.findByPk(document.id, {
       userId: user.id,
       rejectOnEmpty: true,

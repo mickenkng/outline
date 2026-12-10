@@ -177,10 +177,10 @@ export default class WebsocketsProcessor {
               })
             : null,
         ]);
-        const collectionChannels = this.getCollectionEventChannels(
-          event,
-          srcCollection
-        );
+        const collectionChannels =
+          document.inheritCollectionPermissions !== false
+            ? this.getCollectionEventChannels(event, srcCollection)
+            : [];
 
         const channels = uniq(concat(documentChannels, collectionChannels));
 
@@ -218,6 +218,71 @@ export default class WebsocketsProcessor {
         return socketio.to(`team-${event.teamId}`).emit(event.name, {
           modelId: event.documentId,
         });
+      }
+
+      case "documents.permission_changed": {
+        const document = await Document.findByPk(event.documentId, {
+          paranoid: false,
+        });
+        if (!document) {
+          return;
+        }
+
+        const [data, channels, collection] = await Promise.all([
+          presentDocument(undefined, document),
+          this.getDocumentEventChannels(event, document),
+          document.collectionId
+            ? Collection.findByPk(document.collectionId, {
+                attributes: ["id", "teamId", "permission", "updatedAt"],
+              })
+            : null,
+        ]);
+
+        socketio.to(channels).emit("documents.update", data);
+        socketio.to(channels).emit("entities", {
+          event: event.name,
+          invalidatedPolicies: event.data.documentIds,
+          collectionIds: collection
+            ? [
+                {
+                  id: collection.id,
+                  updatedAt: new Date().toISOString(),
+                },
+              ]
+            : [],
+        });
+
+        if (collection) {
+          const collectionChannels = this.getCollectionEventChannels(
+            event,
+            collection
+          );
+
+          if (!event.data.inheritCollectionPermissions) {
+            return socketio
+              .to(collectionChannels)
+              .except(channels)
+              .emit("documents.revoke_access", {
+                documentIds: event.data.documentIds,
+                collectionId: collection.id,
+              });
+          }
+
+          return socketio
+            .to(collectionChannels)
+            .except(channels)
+            .emit("entities", {
+              event: event.name,
+              invalidatedPolicies: event.data.documentIds,
+              collectionIds: [
+                {
+                  id: collection.id,
+                  updatedAt: new Date().toISOString(),
+                },
+              ],
+            });
+        }
+        return;
       }
 
       case "documents.archive":
@@ -1130,7 +1195,10 @@ export default class WebsocketsProcessor {
     const rooms: string[] = [];
     const collectionId = share.collectionId ?? share.document?.collectionId;
 
-    if (collectionId) {
+    if (
+      collectionId &&
+      (!share.document || share.document.inheritCollectionPermissions !== false)
+    ) {
       rooms.push(`collection-${collectionId}`);
     } else if (share.document) {
       rooms.push(`user-${share.document.createdById}`);
@@ -1171,7 +1239,10 @@ export default class WebsocketsProcessor {
       channels.push(`user-${event.actorId}`);
     }
 
-    if (document.publishedAt) {
+    if (
+      document.publishedAt &&
+      document.inheritCollectionPermissions !== false
+    ) {
       if (document.collection) {
         channels.push(
           ...this.getCollectionEventChannels(event, document.collection)

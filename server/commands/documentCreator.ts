@@ -237,6 +237,20 @@ export default async function documentCreator(
     ? await validateOwnerIds(ctx, ownerIds, [], DocumentValidation.maxOwners)
     : [];
 
+  let inheritCollectionPermissions = true;
+  if (parentDocumentId) {
+    const parentDocument = await Document.unscoped().findByPk(
+      parentDocumentId,
+      {
+        attributes: ["inheritCollectionPermissions"],
+        transaction,
+      }
+    );
+    if (parentDocument && !parentDocument.inheritCollectionPermissions) {
+      inheritCollectionPermissions = false;
+    }
+  }
+
   const document = Document.build({
     id,
     urlId,
@@ -259,6 +273,7 @@ export default async function documentCreator(
     title: titleWithReplacements,
     content: contentWithReplacements,
     state,
+    inheritCollectionPermissions,
   });
 
   document.text = await DocumentHelper.toMarkdown(document, {

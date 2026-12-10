@@ -379,6 +379,16 @@ class Document extends ArchivableModel<
   @Column(DataType.BOOLEAN)
   insightsEnabled: boolean;
 
+  /**
+   * Whether this document inherits access permissions from its parent
+   * collection. When false, only users and groups with explicit document
+   * memberships (and draft creators) can access this document.
+   */
+  @Default(true)
+  @AllowNull(false)
+  @Column(DataType.BOOLEAN)
+  inheritCollectionPermissions: boolean;
+
   /** The version of the editor last used to edit this document. */
   @SimpleLength({
     max: 255,
@@ -891,10 +901,16 @@ class Document extends ArchivableModel<
         {
           collectionId: collectionIds,
 
-          // Drafts are not shared through the collection.
+          // Drafts and restricted documents are not shared through the collection.
           [Op.or]: [
-            { publishedAt: { [Op.ne]: null } },
-            { createdById: user.id },
+            {
+              publishedAt: { [Op.ne]: null },
+              inheritCollectionPermissions: true,
+            },
+            {
+              publishedAt: { [Op.is]: null },
+              createdById: user.id,
+            },
           ],
         },
         Document.membershipWhere(user.id),
@@ -1424,10 +1440,18 @@ class Document extends ArchivableModel<
     if (this.parentDocumentId && this.collectionId) {
       const parentDocument = await Document.unscoped().findByPk(
         this.parentDocumentId,
-        { attributes: ["collectionId"], transaction }
+        {
+          attributes: ["collectionId", "inheritCollectionPermissions"],
+          transaction,
+        }
       );
       if (parentDocument?.collectionId !== this.collectionId) {
         this.parentDocumentId = null;
+      } else if (
+        parentDocument &&
+        !parentDocument.inheritCollectionPermissions
+      ) {
+        this.inheritCollectionPermissions = false;
       }
     }
 
@@ -1604,6 +1628,7 @@ class Document extends ArchivableModel<
 
     // If the parent is not an active, published document in the destination
     // collection then restore the document to the collection root.
+    let parentRestricted = false;
     if (this.parentDocumentId) {
       const parent = await (this.constructor as typeof Document).findOne({
         where: {
@@ -1617,7 +1642,13 @@ class Document extends ArchivableModel<
         parent.collectionId !== collectionId
       ) {
         this.parentDocumentId = null;
+      } else if (parent && !parent.inheritCollectionPermissions) {
+        parentRestricted = true;
       }
+    }
+
+    if (parentRestricted && this.inheritCollectionPermissions) {
+      this.inheritCollectionPermissions = false;
     }
 
     if (this.deletedAt) {
@@ -1626,6 +1657,23 @@ class Document extends ArchivableModel<
 
     if (this.archivedAt) {
       await this.restoreArchivedWithChildren(ctx, { collectionId });
+    }
+
+    if (parentRestricted) {
+      const childIds = await this.findAllChildDocumentIds(undefined, {
+        transaction,
+        paranoid: false,
+      });
+      if (childIds.length > 0) {
+        await (this.constructor as typeof Document).update(
+          { inheritCollectionPermissions: false },
+          {
+            where: { id: childIds },
+            transaction,
+            silent: true,
+          }
+        );
+      }
     }
 
     if (this.publishedAt && collection?.isActive) {
@@ -1929,7 +1977,12 @@ class Document extends ArchivableModel<
 /** The columns that the access condition uses, shared by documents and templates. */
 type AccessibleAttributes = Pick<
   Document,
-  "id" | "teamId" | "collectionId" | "createdById" | "publishedAt"
+  | "id"
+  | "teamId"
+  | "collectionId"
+  | "createdById"
+  | "publishedAt"
+  | "inheritCollectionPermissions"
 >;
 
 type AccessibleFindOptions = FindOptions<Document> & {

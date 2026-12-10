@@ -1,6 +1,14 @@
-import { Transaction } from "sequelize";
+import { Op, Transaction } from "sequelize";
+import { DocumentPermission } from "@shared/types";
+import { toHookContext } from "@server/context";
 import { traceFunction } from "@server/logging/tracing";
-import { Document, Collection, Pin } from "@server/models";
+import {
+  Document,
+  Collection,
+  GroupMembership,
+  Pin,
+  UserMembership,
+} from "@server/models";
 import type { Context } from "@server/types";
 
 type Props = {
@@ -35,11 +43,32 @@ async function documentMover(
 
   const collectionChanged = collectionId !== document.collectionId;
   const previousCollectionId = document.collectionId;
+  const previousParentDocumentId = document.parentDocumentId;
+  const parentChanged = parentDocumentId !== previousParentDocumentId;
   const result: Result = {
     collections: [],
     documents: [],
     collectionChanged,
   };
+
+  const [previousParent, destinationParent] = await Promise.all([
+    parentChanged && previousParentDocumentId
+      ? Document.unscoped().findByPk(previousParentDocumentId, {
+          attributes: ["id", "inheritCollectionPermissions"],
+          transaction,
+        })
+      : null,
+    parentDocumentId
+      ? Document.unscoped().findByPk(parentDocumentId, {
+          attributes: ["id", "inheritCollectionPermissions"],
+          transaction,
+        })
+      : null,
+  ]);
+  const previousParentRestricted =
+    !!previousParent && !previousParent.inheritCollectionPermissions;
+  const destinationParentRestricted =
+    !!destinationParent && !destinationParent.inheritCollectionPermissions;
 
   // Load the current and the next collection upfront and lock them
   const collection = await Collection.findByPk(document.collectionId!, {
@@ -124,12 +153,178 @@ async function documentMover(
     result.collections.push(collection);
   }
 
+  let childDocumentIds: string[] | undefined;
+  const getChildDocumentIds = async () => {
+    if (!childDocumentIds) {
+      childDocumentIds = await document.findAllChildDocumentIds(undefined, {
+        transaction,
+        paranoid: false,
+      });
+    }
+    return childDocumentIds;
+  };
+
+  // If moving under a restricted parent, synchronously restrict the document
+  // and its descendants and copy the parent's memberships so access is never
+  // leaked or temporarily dropped while background jobs run.
+  if (destinationParentRestricted && parentDocumentId) {
+    document.inheritCollectionPermissions = false;
+    const descendants = await getChildDocumentIds();
+
+    if (descendants.length > 0) {
+      await Document.update(
+        { inheritCollectionPermissions: false },
+        {
+          where: { id: descendants },
+          transaction,
+          silent: true,
+        }
+      );
+    }
+
+    const [parentUserMemberships, parentGroupMemberships] = await Promise.all([
+      UserMembership.findRootMembershipsForDocument(
+        parentDocumentId,
+        undefined,
+        { transaction }
+      ),
+      GroupMembership.findRootMembershipsForDocument(
+        parentDocumentId,
+        undefined,
+        { transaction }
+      ),
+    ]);
+
+    const publishedChildIds = descendants.length
+      ? (
+          await Document.unsafeFindAll({
+            scope: null,
+            attributes: ["id"],
+            where: {
+              id: descendants,
+              publishedAt: { [Op.ne]: null },
+            },
+            transaction,
+          })
+        ).map((doc) => doc.id)
+      : [];
+
+    await Promise.all([
+      ...parentUserMemberships.map((membership) =>
+        UserMembership.recreateSourcedMemberships(membership, {
+          transaction,
+          documentId: document.id,
+          childDocumentIds: publishedChildIds,
+        })
+      ),
+      ...parentGroupMemberships.map((membership) =>
+        GroupMembership.recreateSourcedMemberships(membership, {
+          transaction,
+          documentId: document.id,
+          childDocumentIds: publishedChildIds,
+        })
+      ),
+    ]);
+  } else if (
+    parentChanged &&
+    previousParentRestricted &&
+    !document.inheritCollectionPermissions
+  ) {
+    // Moving a restricted document out of a restricted parent keeps it
+    // restricted so it does not leak to the collection. Promote inherited
+    // memberships on this document to direct memberships so DocumentMovedProcessor
+    // preserves access for existing members instead of stripping them.
+    const [sourcedUserMemberships, sourcedGroupMemberships] = await Promise.all(
+      [
+        UserMembership.findAll({
+          where: {
+            documentId: document.id,
+            sourceId: { [Op.ne]: null },
+          },
+          transaction,
+        }),
+        GroupMembership.findAll({
+          where: {
+            documentId: document.id,
+            sourceId: { [Op.ne]: null },
+          },
+          transaction,
+        }),
+      ]
+    );
+
+    const directUserIds = new Set(
+      (
+        await UserMembership.findAll({
+          attributes: ["userId"],
+          where: { documentId: document.id, sourceId: null },
+          transaction,
+        })
+      ).map((m) => m.userId)
+    );
+    const directGroupIds = new Set(
+      (
+        await GroupMembership.findAll({
+          attributes: ["groupId"],
+          where: { documentId: document.id, sourceId: null },
+          transaction,
+        })
+      ).map((m) => m.groupId)
+    );
+
+    for (const membership of sourcedUserMemberships) {
+      if (!directUserIds.has(membership.userId)) {
+        membership.sourceId = null;
+        await membership.save({ transaction, hooks: false });
+        directUserIds.add(membership.userId);
+      }
+    }
+    for (const membership of sourcedGroupMemberships) {
+      if (!directGroupIds.has(membership.groupId)) {
+        membership.sourceId = null;
+        await membership.save({ transaction, hooks: false });
+        directGroupIds.add(membership.groupId);
+      }
+    }
+
+    const [adminUsers, adminGroups] = await Promise.all([
+      UserMembership.count({
+        where: {
+          documentId: document.id,
+          sourceId: null,
+          permission: DocumentPermission.Admin,
+        },
+        transaction,
+      }),
+      GroupMembership.count({
+        where: {
+          documentId: document.id,
+          sourceId: null,
+          permission: DocumentPermission.Admin,
+        },
+        transaction,
+      }),
+    ]);
+
+    if (adminUsers === 0 && adminGroups === 0) {
+      await UserMembership.create(
+        {
+          documentId: document.id,
+          userId: user.id,
+          permission: DocumentPermission.Admin,
+          createdById: user.id,
+        },
+        toHookContext(ctx)
+      );
+    }
+  }
+
   // If the collection has changed then we also need to update the properties
   // on all of the documents children to reflect the new collectionId
   if (collectionChanged) {
     // Efficiently find the ID's of all the documents that are children of
     // the moved document and update in one query
-    const childDocumentIds = await document.findAllChildDocumentIds();
+    const descendants = await getChildDocumentIds();
 
     if (collectionId) {
       // Reload the collection to get relationship data
@@ -149,7 +344,7 @@ async function documentMover(
         {
           transaction,
           where: {
-            id: childDocumentIds,
+            id: descendants,
           },
         }
       );
@@ -165,7 +360,7 @@ async function documentMover(
         {
           transaction,
           where: {
-            id: childDocumentIds,
+            id: descendants,
           },
         }
       );
@@ -174,7 +369,7 @@ async function documentMover(
     // We must reload from the database to get the relationship data
     const documents = await Document.unsafeFindAll({
       where: {
-        id: childDocumentIds,
+        id: descendants,
       },
       transaction,
     });
@@ -194,7 +389,7 @@ async function documentMover(
     // documents in a personal collection, so pins to home are removed there too.
     const pins = await Pin.findAll({
       where: {
-        documentId: [document.id, ...childDocumentIds],
+        documentId: [document.id, ...descendants],
         ...(newCollection?.isPersonal
           ? {}
           : { collectionId: previousCollectionId }),

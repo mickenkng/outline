@@ -444,6 +444,22 @@ function useDocumentHandlers() {
         }
       }
     );
+
+    socket.on(
+      "documents.revoke_access",
+      (event: { documentIds: string[]; collectionId?: string | null }) => {
+        for (const documentId of event.documentIds) {
+          documents.remove(documentId, { permanent: true });
+          policies.remove(documentId);
+        }
+
+        if (event.collectionId) {
+          void collections
+            .get(event.collectionId)
+            ?.fetchDocuments({ force: true });
+        }
+      }
+    );
   };
 }
 

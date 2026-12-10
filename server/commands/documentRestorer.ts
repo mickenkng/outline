@@ -113,7 +113,12 @@ async function documentRestorer(
       "Unable to restore, the collection may have been deleted or archived"
     );
   }
-  authorize(user, "updateDocument", destCollection);
+  if (
+    document.inheritCollectionPermissions !== false ||
+    destCollection.id !== sourceCollectionId
+  ) {
+    authorize(user, "updateDocument", destCollection);
+  }
 
   if (sourceCollectionId && sourceCollectionId !== destCollection.id) {
     authorize(user, "updateDocument", srcCollection);

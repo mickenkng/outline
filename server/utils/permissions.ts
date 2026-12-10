@@ -103,7 +103,7 @@ export const getDocumentPermission = async ({
   const permissions: DocumentPermission[] = [];
 
   const collection = document?.collection;
-  if (collection) {
+  if (collection && document?.inheritCollectionPermissions !== false) {
     const collectionPermissions = orderBy(
       compact([
         collection.permission,

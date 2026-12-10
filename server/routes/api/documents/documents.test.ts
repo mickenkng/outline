@@ -11106,3 +11106,327 @@ describe("document owners", () => {
     expect(res.status).toEqual(400);
   });
 });
+
+describe("non-inherited collection permissions", () => {
+  it("should restrict a document and its nested documents to only explicit members", async () => {
+    const team = await buildTeam();
+    const manager = await buildUser({ teamId: team.id });
+    const memberA = await buildUser({ teamId: team.id });
+    const memberB = await buildUser({ teamId: team.id });
+    const bystander = await buildUser({ teamId: team.id });
+    const collection = await buildCollection({
+      teamId: team.id,
+      permission: CollectionPermission.ReadWrite,
+    });
+    await UserMembership.create({
+      collectionId: collection.id,
+      userId: manager.id,
+      permission: CollectionPermission.Admin,
+      createdById: manager.id,
+    });
+
+    const visibleDoc = await buildDocument({
+      teamId: team.id,
+      collectionId: collection.id,
+      userId: manager.id,
+      title: "Visible Note",
+    });
+    const rootDoc = await buildDocument({
+      teamId: team.id,
+      collectionId: collection.id,
+      userId: manager.id,
+      title: "Secret Root",
+    });
+    const childDoc = await buildDocument({
+      teamId: team.id,
+      collectionId: collection.id,
+      parentDocumentId: rootDoc.id,
+      userId: manager.id,
+      title: "Secret Child",
+    });
+
+    // Non-manager cannot disable collection permission inheritance.
+    const forbiddenRes = await server.post("/api/documents.update", bystander, {
+      body: {
+        id: rootDoc.id,
+        inheritCollectionPermissions: false,
+      },
+    });
+    expect(forbiddenRes.status).toEqual(403);
+
+    // Collection manager disables collection inheritance on rootDoc.
+    const restrictRes = await server.post("/api/documents.update", manager, {
+      body: {
+        id: rootDoc.id,
+        inheritCollectionPermissions: false,
+      },
+    });
+    expect(restrictRes.status).toEqual(200);
+    const restrictBody = await restrictRes.json();
+    expect(restrictBody.data.inheritCollectionPermissions).toEqual(false);
+
+    // Existing child document also becomes restricted.
+    await childDoc.reload();
+    expect(childDoc.inheritCollectionPermissions).toEqual(false);
+
+    // Cannot remove the last manager from a restricted document.
+    const removeLastRes = await server.post(
+      "/api/documents.remove_user",
+      manager,
+      {
+        body: {
+          id: rootDoc.id,
+          userId: manager.id,
+        },
+      }
+    );
+    expect(removeLastRes.status).toEqual(400);
+
+    // Grant memberA Manage and memberB Edit, then manager leaves.
+    const addARes = await server.post("/api/documents.add_user", manager, {
+      body: {
+        id: rootDoc.id,
+        userId: memberA.id,
+        permission: DocumentPermission.Admin,
+      },
+    });
+    expect(addARes.status).toEqual(200);
+
+    const addBRes = await server.post("/api/documents.add_user", manager, {
+      body: {
+        id: rootDoc.id,
+        userId: memberB.id,
+        permission: DocumentPermission.ReadWrite,
+      },
+    });
+    expect(addBRes.status).toEqual(200);
+
+    const leaveRes = await server.post("/api/documents.remove_user", manager, {
+      body: {
+        id: rootDoc.id,
+        userId: manager.id,
+      },
+    });
+    expect(leaveRes.status).toEqual(200);
+
+    // Neither bystander nor former manager can read rootDoc or childDoc.
+    for (const outsider of [bystander, manager]) {
+      const infoRoot = await server.post("/api/documents.info", outsider, {
+        body: { id: rootDoc.id },
+      });
+      expect(infoRoot.status).toEqual(403);
+
+      const infoChild = await server.post("/api/documents.info", outsider, {
+        body: { id: childDoc.id },
+      });
+      expect(infoChild.status).toEqual(403);
+
+      const listRes = await server.post("/api/documents.list", outsider, {
+        body: { collectionId: collection.id },
+      });
+      const listBody = await listRes.json();
+      expect(listBody.data.map((d: { id: string }) => d.id)).toEqual([
+        visibleDoc.id,
+      ]);
+
+      const treeRes = await server.post(
+        "/api/collections.documents",
+        outsider,
+        {
+          body: { id: collection.id },
+        }
+      );
+      const treeBody = await treeRes.json();
+      expect(treeBody.data.map((n: { id: string }) => n.id)).toEqual([
+        visibleDoc.id,
+      ]);
+    }
+
+    // Both memberA and memberB can read rootDoc, childDoc, and see them in collection tree.
+    for (const allowed of [memberA, memberB]) {
+      const infoChild = await server.post("/api/documents.info", allowed, {
+        body: { id: childDoc.id },
+      });
+      expect(infoChild.status).toEqual(200);
+
+      const treeRes = await server.post("/api/collections.documents", allowed, {
+        body: { id: collection.id },
+      });
+      const treeBody = await treeRes.json();
+      expect(treeBody.data.map((n: { id: string }) => n.id)).toContain(
+        rootDoc.id
+      );
+    }
+
+    // documents.users only lists explicit members (memberA and memberB).
+    const usersRes = await server.post("/api/documents.users", memberA, {
+      body: { id: rootDoc.id },
+    });
+    const usersBody = await usersRes.json();
+    expect(usersBody.data.map((u: { id: string }) => u.id).sort()).toEqual(
+      [memberA.id, memberB.id].sort()
+    );
+
+    // Creating a new child document inside the restricted note automatically
+    // inherits restriction and memberships.
+    const newChildRes = await server.post("/api/documents.create", memberB, {
+      body: {
+        title: "Future Secret Child",
+        parentDocumentId: childDoc.id,
+        collectionId: collection.id,
+        publish: true,
+      },
+    });
+    expect(newChildRes.status).toEqual(200);
+    const newChildBody = await newChildRes.json();
+    expect(newChildBody.data.inheritCollectionPermissions).toEqual(false);
+
+    const memberACanReadNewChild = await server.post(
+      "/api/documents.info",
+      memberA,
+      {
+        body: { id: newChildBody.data.id },
+      }
+    );
+    expect(memberACanReadNewChild.status).toEqual(200);
+
+    const bystanderCannotReadNewChild = await server.post(
+      "/api/documents.info",
+      bystander,
+      {
+        body: { id: newChildBody.data.id },
+      }
+    );
+    expect(bystanderCannotReadNewChild.status).toEqual(403);
+
+    // Child cannot re-enable collection inheritance while parent is restricted.
+    const childUnrestrictRes = await server.post(
+      "/api/documents.update",
+      memberA,
+      {
+        body: {
+          id: childDoc.id,
+          inheritCollectionPermissions: true,
+        },
+      }
+    );
+    expect(childUnrestrictRes.status).toEqual(400);
+
+    // Re-enabling collection inheritance on rootDoc restores visibility recursively.
+    const unrestrictRes = await server.post("/api/documents.update", memberA, {
+      body: {
+        id: rootDoc.id,
+        inheritCollectionPermissions: true,
+      },
+    });
+    expect(unrestrictRes.status).toEqual(200);
+
+    const bystanderAfterRestore = await server.post(
+      "/api/documents.info",
+      bystander,
+      {
+        body: { id: newChildBody.data.id },
+      }
+    );
+    expect(bystanderAfterRestore.status).toEqual(200);
+  });
+
+  it("should propagate and preserve restrictions across document moves", async () => {
+    const team = await buildTeam();
+    const manager = await buildUser({ teamId: team.id });
+    const bystander = await buildUser({ teamId: team.id });
+    const collection = await buildCollection({
+      teamId: team.id,
+      permission: CollectionPermission.ReadWrite,
+    });
+    await UserMembership.create({
+      collectionId: collection.id,
+      userId: manager.id,
+      permission: CollectionPermission.Admin,
+      createdById: manager.id,
+    });
+
+    const restrictedRoot = await buildDocument({
+      teamId: team.id,
+      collectionId: collection.id,
+      userId: manager.id,
+      title: "Restricted Root",
+    });
+    const publicNote = await buildDocument({
+      teamId: team.id,
+      collectionId: collection.id,
+      userId: manager.id,
+      title: "Public Note",
+    });
+    const publicChild = await buildDocument({
+      teamId: team.id,
+      collectionId: collection.id,
+      parentDocumentId: publicNote.id,
+      userId: manager.id,
+      title: "Public Child",
+    });
+
+    await server.post("/api/documents.update", manager, {
+      body: {
+        id: restrictedRoot.id,
+        inheritCollectionPermissions: false,
+      },
+    });
+
+    // Moving publicNote under restrictedRoot restricts both publicNote and publicChild.
+    const moveInRes = await server.post("/api/documents.move", manager, {
+      body: {
+        id: publicNote.id,
+        collectionId: collection.id,
+        parentDocumentId: restrictedRoot.id,
+      },
+    });
+    expect(moveInRes.status).toEqual(200);
+
+    await publicNote.reload();
+    await publicChild.reload();
+    expect(publicNote.inheritCollectionPermissions).toEqual(false);
+    expect(publicChild.inheritCollectionPermissions).toEqual(false);
+
+    const bystanderBlocked = await server.post(
+      "/api/documents.info",
+      bystander,
+      {
+        body: { id: publicChild.id },
+      }
+    );
+    expect(bystanderBlocked.status).toEqual(403);
+
+    // Moving publicNote back to collection root keeps it restricted (no leak)
+    // and preserves manager's access.
+    const moveOutRes = await server.post("/api/documents.move", manager, {
+      body: {
+        id: publicNote.id,
+        collectionId: collection.id,
+        parentDocumentId: null,
+      },
+    });
+    expect(moveOutRes.status).toEqual(200);
+
+    await publicNote.reload();
+    expect(publicNote.inheritCollectionPermissions).toEqual(false);
+
+    const bystanderStillBlocked = await server.post(
+      "/api/documents.info",
+      bystander,
+      {
+        body: { id: publicNote.id },
+      }
+    );
+    expect(bystanderStillBlocked.status).toEqual(403);
+
+    const managerStillAllowed = await server.post(
+      "/api/documents.info",
+      manager,
+      {
+        body: { id: publicNote.id },
+      }
+    );
+    expect(managerStillAllowed.status).toEqual(200);
+  });
+});

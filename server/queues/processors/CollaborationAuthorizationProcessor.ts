@@ -26,6 +26,7 @@ export default class CollaborationAuthorizationProcessor extends BaseProcessor {
     "documents.add_group",
     "documents.remove_group",
     "documents.move",
+    "documents.permission_changed",
     "documents.unpublish",
     "documents.archive",
     "documents.unarchive",
@@ -94,6 +95,7 @@ export default class CollaborationAuthorizationProcessor extends BaseProcessor {
       // The collection a document inherits access from changed, which applies
       // to the moved document and all of its children.
       case "documents.move":
+      case "documents.permission_changed":
         return AuthenticationExtension.invalidate({
           documentIds: event.data.documentIds,
         });

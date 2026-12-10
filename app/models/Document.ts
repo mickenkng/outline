@@ -192,6 +192,12 @@ export default class Document extends ArchivableModel implements Searchable {
   insightsEnabled: boolean;
 
   /**
+   * Whether this document inherits access permissions from its parent collection.
+   */
+  @observable
+  inheritCollectionPermissions = true;
+
+  /**
    * A reference to the template that this document was created from.
    */
   @Field

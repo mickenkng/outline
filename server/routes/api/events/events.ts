@@ -78,6 +78,49 @@ router.post(
       });
       authorize(user, "read", collection);
       where = { ...where, collectionId };
+
+      if (!documentId) {
+        const restrictedDocs = await Document.unsafeFindAll({
+          scope: null,
+          attributes: ["id"],
+          where: {
+            collectionId,
+            inheritCollectionPermissions: false,
+          },
+          paranoid: false,
+        });
+
+        if (restrictedDocs.length > 0) {
+          const restrictedIds = restrictedDocs.map((doc) => doc.id);
+          const accessibleDocs = await Document.unsafeFindAll({
+            scope: null,
+            attributes: ["id"],
+            where: {
+              id: restrictedIds,
+              ...Document.membershipWhere(user.id),
+            },
+            paranoid: false,
+          });
+          const accessibleSet = new Set(accessibleDocs.map((doc) => doc.id));
+          const hiddenDocumentIds = restrictedIds.filter(
+            (id) => !accessibleSet.has(id)
+          );
+
+          if (hiddenDocumentIds.length > 0) {
+            where = {
+              [Op.and]: [
+                where,
+                {
+                  [Op.or]: [
+                    { documentId: { [Op.is]: null } },
+                    { documentId: { [Op.notIn]: hiddenDocumentIds } },
+                  ],
+                },
+              ],
+            };
+          }
+        }
+      }
     }
 
     const loadedEvents = await Event.findAll({

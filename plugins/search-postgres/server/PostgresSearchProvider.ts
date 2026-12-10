@@ -237,6 +237,9 @@ export default class PostgresSearchProvider extends BaseSearchProvider {
           (await options.share.$get("collection", { scope: "unscoped" }));
         invariant(sharedCollection, "Cannot find collection for share");
         documentIds = sharedCollection.getAllDocumentIds();
+        where[Op.and].push({
+          inheritCollectionPermissions: true,
+        });
       } else if (
         options.share.documentId &&
         options.share.includeChildDocuments
@@ -248,6 +251,9 @@ export default class PostgresSearchProvider extends BaseSearchProvider {
           archivedAt: {
             [Op.is]: null,
           },
+          ...(sharedDocument.inheritCollectionPermissions
+            ? { inheritCollectionPermissions: true }
+            : {}),
         });
 
         documentIds = [sharedDocument.id, ...childDocumentIds];

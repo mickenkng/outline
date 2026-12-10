@@ -20,6 +20,7 @@ import { EmptySelectValue } from "~/types";
 import { homePath } from "~/utils/routeHelpers";
 import { ListItem } from "../components/ListItem";
 import { GroupMembersPopover } from "../components";
+import { showErrorToast } from "../components/toasts";
 import DocumentMemberListItem from "./DocumentMemberListItem";
 import ButtonLink from "~/components/ButtonLink";
 
@@ -58,8 +59,8 @@ function DocumentMemberList({ document, invitedInSession }: Props) {
             })
           );
         }
-      } catch (_err) {
-        toast.error(t("Could not remove user"));
+      } catch (err) {
+        showErrorToast(err);
       }
     },
     [t, history, userMemberships, user, document]
@@ -83,8 +84,8 @@ function DocumentMemberList({ document, invitedInSession }: Props) {
             userName: userToUpdate.name,
           })
         );
-      } catch (_err) {
-        toast.error(t("Could not update user"));
+      } catch (err) {
+        showErrorToast(err);
       }
     },
     [t, userMemberships, document]
@@ -195,17 +196,21 @@ function DocumentMemberList({ document, invitedInSession }: Props) {
                     onChange={async (
                       permission: DocumentPermission | typeof EmptySelectValue
                     ) => {
-                      if (permission === EmptySelectValue) {
-                        await groupMemberships.delete({
-                          documentId: document.id,
-                          groupId: membership.groupId,
-                        });
-                      } else {
-                        await groupMemberships.create({
-                          documentId: document.id,
-                          groupId: membership.groupId,
-                          permission,
-                        });
+                      try {
+                        if (permission === EmptySelectValue) {
+                          await groupMemberships.delete({
+                            documentId: document.id,
+                            groupId: membership.groupId,
+                          });
+                        } else {
+                          await groupMemberships.create({
+                            documentId: document.id,
+                            groupId: membership.groupId,
+                            permission,
+                          });
+                        }
+                      } catch (err) {
+                        showErrorToast(err);
                       }
                     }}
                     disabled={!can.manageUsers}

@@ -747,10 +747,11 @@ router.post(
       },
     };
 
+    const inheritsCollection = document.inheritCollectionPermissions !== false;
     const [collection, memberIds, collectionMemberIds] = await Promise.all([
-      document.$get("collection"),
+      inheritsCollection ? document.$get("collection") : null,
       Document.membershipUserIds(document.id),
-      document.collectionId
+      inheritsCollection && document.collectionId
         ? Collection.membershipUserIds(document.collectionId)
         : [],
     ]);
@@ -763,13 +764,15 @@ router.post(
             [Op.in]: uniq([...memberIds, ...collectionMemberIds]),
           },
         },
-        collection?.permission
-          ? {
-              role: {
-                [Op.ne]: UserRole.Guest,
+        ...(inheritsCollection && collection?.permission
+          ? [
+              {
+                role: {
+                  [Op.ne]: UserRole.Guest,
+                },
               },
-            }
-          : {},
+            ]
+          : []),
       ],
     };
 
@@ -1373,8 +1376,14 @@ router.post(
   transaction(),
   async (ctx: Context<T.DocumentsUpdateReq>) => {
     const { transaction } = ctx;
-    const { id, insightsEnabled, publish, collectionId, ...input } =
-      ctx.input.body;
+    const {
+      id,
+      insightsEnabled,
+      inheritCollectionPermissions,
+      publish,
+      collectionId,
+      ...input
+    } = ctx.input.body;
     const updatingDeprecatedReason =
       input.deprecatedReason !== undefined &&
       Object.keys(ctx.input.body).every(
@@ -1406,6 +1415,10 @@ router.post(
       authorize(user, "updateInsights", document);
     }
 
+    if (inheritCollectionPermissions !== undefined) {
+      authorize(user, "manageCollectionPermissions", document);
+    }
+
     if (input.ownerIds) {
       authorize(user, "manageOwners", document);
     }
@@ -1428,6 +1441,7 @@ router.post(
       publish,
       collectionId,
       insightsEnabled,
+      inheritCollectionPermissions,
       editorVersion,
     });
 
@@ -1951,10 +1965,17 @@ router.post(
 
     if (membership) {
       if (permission) {
+        const wasSourced = !!membership.sourceId;
         membership.permission = permission;
         // disconnect from the source if the permission is manually updated
         membership.sourceId = null;
         await membership.save(toHookContext(ctx));
+
+        if (wasSourced) {
+          await UserMembership.recreateSourcedMemberships(membership, {
+            transaction,
+          });
+        }
       }
     } else {
       membership = await UserMembership.create(
@@ -2073,10 +2094,17 @@ router.post(
 
     if (membership) {
       if (permission) {
+        const wasSourced = !!membership.sourceId;
         membership.permission = permission;
         // disconnect from the source if the permission is manually updated
         membership.sourceId = null;
         await membership.save(toHookContext(ctx));
+
+        if (wasSourced) {
+          await GroupMembership.recreateSourcedMemberships(membership, {
+            transaction,
+          });
+        }
       }
     } else {
       membership = await GroupMembership.create(

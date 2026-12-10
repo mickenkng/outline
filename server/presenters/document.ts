@@ -132,6 +132,7 @@ async function presentDocument(
     res.ownerIds = document.ownerIds ?? [];
     res.templateId = document.templateId;
     res.insightsEnabled = document.insightsEnabled;
+    res.inheritCollectionPermissions = document.inheritCollectionPermissions;
     res.popularityScore = document.popularityScore;
     if (document.deletedById) {
       const deletedBy =

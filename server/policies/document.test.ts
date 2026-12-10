@@ -1182,3 +1182,99 @@ describe("document owners", () => {
     expect(abilities.manageUsers).toEqual(false);
   });
 });
+
+describe("non-inherited collection permissions", () => {
+  it("should allow collection managers to manageCollectionPermissions on inherited documents", async () => {
+    const team = await buildTeam();
+    const manager = await buildUser({ teamId: team.id });
+    const editor = await buildUser({ teamId: team.id });
+    const collection = await buildCollection({
+      teamId: team.id,
+      permission: CollectionPermission.ReadWrite,
+    });
+    await UserMembership.create({
+      collectionId: collection.id,
+      userId: manager.id,
+      permission: CollectionPermission.Admin,
+      createdById: manager.id,
+    });
+    const doc = await buildDocument({
+      teamId: team.id,
+      collectionId: collection.id,
+    });
+
+    const managerDoc = await Document.findByPk(doc.id, { userId: manager.id });
+    expect(
+      serialize(manager, managerDoc).manageCollectionPermissions
+    ).toBeTruthy();
+
+    const editorDoc = await Document.findByPk(doc.id, { userId: editor.id });
+    expect(serialize(editor, editorDoc).manageCollectionPermissions).toEqual(
+      false
+    );
+  });
+
+  it("should deny access to collection members and team admins when inheritCollectionPermissions is false", async () => {
+    const team = await buildTeam();
+    const admin = await buildAdmin({ teamId: team.id });
+    const member = await buildUser({ teamId: team.id });
+    const allowedViewer = await buildUser({ teamId: team.id });
+    const allowedManager = await buildUser({ teamId: team.id });
+    const collection = await buildCollection({
+      teamId: team.id,
+      permission: CollectionPermission.ReadWrite,
+    });
+    const doc = await buildDocument({
+      teamId: team.id,
+      collectionId: collection.id,
+      inheritCollectionPermissions: false,
+    });
+    await UserMembership.create({
+      documentId: doc.id,
+      userId: allowedViewer.id,
+      permission: DocumentPermission.Read,
+      createdById: admin.id,
+    });
+    await UserMembership.create({
+      documentId: doc.id,
+      userId: allowedManager.id,
+      permission: DocumentPermission.Admin,
+      createdById: admin.id,
+    });
+
+    const adminDoc = await Document.findByPk(doc.id, { userId: admin.id });
+    const adminAbilities = serialize(admin, adminDoc);
+    expect(adminAbilities.read).toEqual(false);
+    expect(adminAbilities.update).toEqual(false);
+    expect(adminAbilities.manageUsers).toEqual(false);
+    expect(adminAbilities.manageCollectionPermissions).toEqual(false);
+
+    const memberDoc = await Document.findByPk(doc.id, { userId: member.id });
+    const memberAbilities = serialize(member, memberDoc);
+    expect(memberAbilities.read).toEqual(false);
+    expect(memberAbilities.update).toEqual(false);
+    expect(memberAbilities.manageUsers).toEqual(false);
+
+    // Allowed viewer has read-only access and does not inherit ReadWrite from collection.
+    const viewerDoc = await Document.findByPk(doc.id, {
+      userId: allowedViewer.id,
+    });
+    const viewerAbilities = serialize(allowedViewer, viewerDoc);
+    expect(viewerAbilities.read).toBeTruthy();
+    expect(viewerAbilities.update).toEqual(false);
+    expect(viewerAbilities.manageUsers).toEqual(false);
+    expect(viewerAbilities.manageCollectionPermissions).toEqual(false);
+    expect(viewerAbilities.share).toEqual(false);
+
+    // Allowed manager has full document management abilities.
+    const managerDoc = await Document.findByPk(doc.id, {
+      userId: allowedManager.id,
+    });
+    const managerAbilities = serialize(allowedManager, managerDoc);
+    expect(managerAbilities.read).toBeTruthy();
+    expect(managerAbilities.update).toBeTruthy();
+    expect(managerAbilities.manageUsers).toBeTruthy();
+    expect(managerAbilities.manageCollectionPermissions).toBeTruthy();
+    expect(managerAbilities.createChildDocument).toBeTruthy();
+  });
+});

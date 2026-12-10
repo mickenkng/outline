@@ -1192,17 +1192,96 @@ class Collection extends ParanoidModel<
     viewer: User | null,
     options: { documentId?: string; transaction?: Transaction } = {}
   ): Promise<NavigationNode[]> => {
+    let nodes: NavigationNode[];
     if (options.documentId) {
       const node = this.getDocumentTree(options.documentId);
-      return node ? [node] : [];
+      nodes = node ? [node] : [];
+    } else if ("documentStructure" in this.dataValues) {
+      nodes = this.documentStructure ?? [];
+    } else {
+      nodes = (await this.getCachedDocumentStructure()) ?? [];
     }
 
-    // The attribute guard throws on access when the column was not loaded.
-    if ("documentStructure" in this.dataValues) {
-      return this.documentStructure ?? [];
+    if (nodes.length === 0) {
+      return [];
     }
 
-    return (await this.getCachedDocumentStructure()) ?? [];
+    return this.filterStructureForViewer(nodes, viewer, options);
+  };
+
+  /**
+   * Filters a collection navigation tree so that restricted documents
+   * (`inheritCollectionPermissions = false`) are omitted unless the viewer has
+   * explicit access to them.
+   *
+   * @param nodes the unfiltered navigation nodes.
+   * @param viewer the user requesting the tree, or null for a public share.
+   * @param options.documentId optional subtree root document id.
+   * @param options.transaction optional database transaction.
+   * @returns a promise that resolves to the filtered navigation nodes.
+   */
+  private filterStructureForViewer = async (
+    nodes: NavigationNode[],
+    viewer: User | null,
+    options: { documentId?: string; transaction?: Transaction } = {}
+  ): Promise<NavigationNode[]> => {
+    const restrictedDocs = await Document.unsafeFindAll({
+      scope: null,
+      attributes: ["id"],
+      where: {
+        collectionId: this.id,
+        inheritCollectionPermissions: false,
+      },
+      transaction: options.transaction,
+    });
+
+    if (restrictedDocs.length === 0) {
+      return nodes;
+    }
+
+    const restrictedIds = restrictedDocs.map((doc) => doc.id);
+    const restrictedSet = new Set(restrictedIds);
+    let excludedIds: Set<string>;
+
+    if (!viewer) {
+      // Anonymous public share viewers never see restricted documents inside a
+      // shared collection or inside an unrestricted shared parent document. If
+      // the share itself targets a restricted document, keep that subtree.
+      if (options.documentId && restrictedSet.has(options.documentId)) {
+        return nodes;
+      }
+      excludedIds = restrictedSet;
+    } else {
+      const accessibleRestrictedDocs = await Document.unsafeFindAll({
+        scope: null,
+        attributes: ["id"],
+        where: {
+          id: restrictedIds,
+          ...Document.membershipWhere(viewer.id),
+        },
+        transaction: options.transaction,
+      });
+      const accessibleSet = new Set(
+        accessibleRestrictedDocs.map((doc) => doc.id)
+      );
+      excludedIds = new Set(
+        restrictedIds.filter((id) => !accessibleSet.has(id))
+      );
+    }
+
+    if (excludedIds.size === 0) {
+      return nodes;
+    }
+
+    const prune = (items: NavigationNode[]): NavigationNode[] =>
+      items
+        .filter((item) => !excludedIds.has(item.id))
+        .map((item) => ({
+          ...item,
+          children: prune(item.children),
+        }));
+
+    return prune(nodes);
   };
 
   /**

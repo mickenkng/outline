@@ -40,8 +40,12 @@ allow(User, "read", Document, (actor, document) =>
       ]),
       and(!!document?.isDraft, actor.id === document?.createdById),
 
-      // Drafts are not shared through the collection.
-      and(!document?.isDraft, can(actor, "readDocument", document?.collection))
+      // Drafts and restricted documents are not shared through the collection.
+      and(
+        !document?.isDraft,
+        inheritsCollectionPermissions(document),
+        can(actor, "readDocument", document?.collection)
+      )
     )
   )
 );
@@ -94,7 +98,16 @@ allow(User, "share", Document, (actor, document) =>
     or(
       // Without a collection there is no sharing permission to inherit.
       and(!document?.collection, can(actor, "update", document)),
-      can(actor, "shareDocument", document?.collection)
+      and(
+        !inheritsCollectionPermissions(document),
+        !actor.isGuest,
+        document?.collection?.sharing !== false,
+        can(actor, "update", document)
+      ),
+      and(
+        inheritsCollectionPermissions(document),
+        can(actor, "shareDocument", document?.collection)
+      )
     )
   )
 );
@@ -111,7 +124,10 @@ allow(User, "update", Document, (actor, document) =>
         DocumentPermission.Admin,
       ]),
       or(
-        can(actor, "updateDocument", document?.collection),
+        and(
+          inheritsCollectionPermissions(document),
+          can(actor, "updateDocument", document?.collection)
+        ),
         and(!!document?.isDraft && actor.id === document?.createdById)
       )
     )
@@ -132,10 +148,33 @@ allow(User, "manageUsers", Document, (actor, document) =>
     can(actor, "read", document),
     or(
       includesMembership(document, [DocumentPermission.Admin]),
-      and(!document?.collection?.isPersonal, isTeamAdmin(actor, document)),
-      can(actor, "update", document?.collection),
+      and(
+        inheritsCollectionPermissions(document),
+        or(
+          and(!document?.collection?.isPersonal, isTeamAdmin(actor, document)),
+          can(actor, "update", document?.collection)
+        )
+      ),
       !!document?.isDraft && actor.id === document?.createdById,
       and(isDocumentOwner(actor, document), can(actor, "update", document))
+    )
+  )
+);
+
+allow(User, "manageCollectionPermissions", Document, (actor, document) =>
+  and(
+    !!document?.isActive,
+    !document?.isDraft,
+    !!document?.collection,
+    !document?.collection?.isPersonal,
+    isTeamMutable(actor),
+    can(actor, "read", document),
+    or(
+      includesMembership(document, [DocumentPermission.Admin]),
+      and(
+        inheritsCollectionPermissions(document),
+        can(actor, "manageUsers", document?.collection)
+      )
     )
   )
 );
@@ -174,7 +213,10 @@ allow(User, "move", Document, (actor, document) =>
           DocumentPermission.ReadWrite,
           DocumentPermission.Admin,
         ]),
-        can(actor, "updateDocument", document?.collection),
+        and(
+          inheritsCollectionPermissions(document),
+          can(actor, "updateDocument", document?.collection)
+        ),
         and(!!document?.isDraft && actor.id === document?.createdById),
         and(!!document?.isDraft && !document?.collection)
       )
@@ -198,7 +240,16 @@ allow(User, ["updateInsights", "pin", "unpin"], Document, (actor, document) =>
     !actor.isGuest,
     !document?.collection?.isPersonal,
     can(actor, "update", document),
-    can(actor, "update", document?.collection)
+    or(
+      and(
+        inheritsCollectionPermissions(document),
+        can(actor, "update", document?.collection)
+      ),
+      and(
+        !inheritsCollectionPermissions(document),
+        includesMembership(document, [DocumentPermission.Admin])
+      )
+    )
   )
 );
 
@@ -207,6 +258,7 @@ allow(User, "pinToHome", Document, (actor, document) =>
     !document?.isDraft,
     !!document?.isActive,
     !document?.collection?.isPersonal,
+    inheritsCollectionPermissions(document),
     isTeamAdmin(actor, document),
     isTeamMutable(actor)
   )
@@ -239,6 +291,7 @@ allow(User, "restore", Document, (actor, document) =>
       ]),
       and(
         !document?.isDraft,
+        inheritsCollectionPermissions(document),
         can(actor, "updateDocument", document?.collection)
       ),
       and(!!document?.isDraft && actor.id === document?.createdById)
@@ -269,11 +322,16 @@ allow(User, "archive", Document, (actor, document) =>
         or(
           includesMembership(document, [DocumentPermission.Admin]),
           and(
-            !document?.collection?.isPersonal,
-            isTeamAdmin(actor, document),
-            can(actor, "read", document)
+            inheritsCollectionPermissions(document),
+            or(
+              and(
+                !document?.collection?.isPersonal,
+                isTeamAdmin(actor, document),
+                can(actor, "read", document)
+              ),
+              can(actor, "updateDocument", document?.collection)
+            )
           ),
-          can(actor, "updateDocument", document?.collection),
           isDocumentOwner(actor, document)
         )
       ),
@@ -295,7 +353,10 @@ allow(User, "unarchive", Document, (actor, document) =>
         DocumentPermission.ReadWrite,
         DocumentPermission.Admin,
       ]),
-      can(actor, "updateDocument", document?.collection),
+      and(
+        inheritsCollectionPermissions(document),
+        can(actor, "updateDocument", document?.collection)
+      ),
       and(!!document?.isDraft && actor.id === document?.createdById)
     )
   )
@@ -335,21 +396,26 @@ allow(User, "unpublish", Document, (user, document) => {
   if (document.collection.isPersonal) {
     return false;
   }
-  if (cannot(user, "updateDocument", document.collection)) {
+  if (inheritsCollectionPermissions(document)) {
+    if (cannot(user, "updateDocument", document.collection)) {
+      return false;
+    }
+  } else if (cannot(user, "update", document)) {
     return false;
   }
   return user.teamId === document.teamId;
 });
 
 /**
- * Check if the actor owns the personal collection that the document is in. The
- * owner can always move, archive and delete these documents, also when the
- * collection is read-only.
+ * Check if the document inherits permissions from its parent collection.
  *
- * @param actor The actor to check.
- * @param document The document to check.
- * @returns True if the actor owns the personal collection of the document.
+ * @param document the document to check.
+ * @returns true if the document inherits collection permissions.
  */
+function inheritsCollectionPermissions(document: Document | null): boolean {
+  return document?.inheritCollectionPermissions !== false;
+}
+
 /**
  * Check if the actor is an owner of the document, ownership only has an effect
  * when the team is entitled to document owners.

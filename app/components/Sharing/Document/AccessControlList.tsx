@@ -2,6 +2,7 @@ import { observer } from "mobx-react";
 import { MoreIcon, QuestionMarkIcon, UserIcon } from "outline-icons";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 import styled, { useTheme } from "styled-components";
 import Squircle from "@shared/components/Squircle";
 import { s } from "@shared/styles";
@@ -11,6 +12,8 @@ import type Collection from "~/models/Collection";
 import type Document from "~/models/Document";
 import type Share from "~/models/Share";
 import Flex from "~/components/Flex";
+import type { Option } from "~/components/InputSelect";
+import { InputSelect } from "~/components/InputSelect";
 import NudeButton from "~/components/NudeButton";
 import Scrollable from "~/components/Scrollable";
 import Text from "~/components/Text";
@@ -26,6 +29,7 @@ import Tooltip from "../../Tooltip";
 import { Separator } from "../components";
 import { ListItem } from "../components/ListItem";
 import { Placeholder } from "../components/Placeholder";
+import { showErrorToast } from "../components/toasts";
 import DocumentMemberList from "./DocumentMemberList";
 import PublicAccess from "./PublicAccess";
 
@@ -46,6 +50,9 @@ type Props = {
   loading: boolean;
 };
 
+const INHERIT_VALUE = "inherit";
+const NO_ACCESS_VALUE = "none";
+
 export const AccessControlList = observer(
   ({
     document,
@@ -61,7 +68,7 @@ export const AccessControlList = observer(
     const collection = document.collection;
     const usersInCollection = useUsersInCollection(collection);
     const user = useCurrentUser();
-    const { groupMemberships, users } = useStores();
+    const { documents, groupMemberships, userMemberships, users } = useStores();
     const collectionSharingDisabled = document.collection?.sharing === false;
     const team = useCurrentTeam();
     const can = usePolicy(document);
@@ -69,6 +76,12 @@ export const AccessControlList = observer(
     const documentId = document.id;
     const ownerId = document.ownerId;
     const owner = ownerId ? users.get(ownerId) : undefined;
+    const inheritsCollection = document.inheritCollectionPermissions !== false;
+    const parentDocument = document.parentDocumentId
+      ? documents.get(document.parentDocumentId)
+      : undefined;
+    const isParentRestricted =
+      !!parentDocument && parentDocument.inheritCollectionPermissions === false;
 
     React.useEffect(() => {
       if (ownerId && !owner) {
@@ -95,6 +108,149 @@ export const AccessControlList = observer(
     React.useEffect(() => {
       calcMaxHeight();
     });
+
+    const inheritedAccessLabel = React.useMemo(() => {
+      if (collection?.permission === CollectionPermission.ReadWrite) {
+        return t("Can edit");
+      }
+      if (collection?.permission === CollectionPermission.Read) {
+        return t("Can view");
+      }
+      return t("Inherited");
+    }, [collection?.permission, t]);
+
+    const collectionInheritanceOptions = React.useMemo<Option[]>(
+      () => [
+        {
+          type: "item",
+          label: inheritedAccessLabel,
+          value: INHERIT_VALUE,
+        },
+        { type: "separator" },
+        {
+          type: "item",
+          label: t("No access"),
+          value: NO_ACCESS_VALUE,
+        },
+      ],
+      [inheritedAccessLabel, t]
+    );
+
+    const handleChangeCollectionInheritance = React.useCallback(
+      async (value: string) => {
+        const nextInherit = value === INHERIT_VALUE;
+        if (nextInherit === inheritsCollection) {
+          return;
+        }
+
+        try {
+          await document.save({
+            inheritCollectionPermissions: nextInherit,
+          });
+          await Promise.all([
+            userMemberships.fetchDocumentMemberships({ id: document.id }),
+            groupMemberships.fetchPage({ documentId: document.id }),
+          ]);
+          toast.success(
+            nextInherit
+              ? t(
+                  "Collection permissions restored for this document and its nested documents"
+                )
+              : t(
+                  "Collection permissions removed for this document and its nested documents"
+                )
+          );
+        } catch (err) {
+          showErrorToast(err);
+        }
+      },
+      [document, groupMemberships, inheritsCollection, t, userMemberships]
+    );
+
+    const canChangeCollectionInheritance =
+      !!can.manageCollectionPermissions &&
+      !collection?.isPersonal &&
+      (inheritsCollection ||
+        (!isParentRestricted && !user.isGuest && !!canCollection.readDocument));
+
+    const renderCollectionAccessRow = () => {
+      if (!collection || collection.isPersonal) {
+        return null;
+      }
+
+      const showCollectionRow =
+        !inheritsCollection ||
+        !!collection.permission ||
+        usersInCollection ||
+        canChangeCollectionInheritance;
+
+      if (!showCollectionRow) {
+        return isMember ? null : (
+          <ListItem
+            image={<Avatar model={user} />}
+            title={user.name}
+            subtitle={t("You have full access")}
+            actions={<AccessTooltip>{t("Can edit")}</AccessTooltip>}
+          />
+        );
+      }
+
+      const image = collection.permission ? (
+        <Squircle color={theme.accent} size={AvatarSize.Medium}>
+          <UserIcon color={theme.accentText} size={16} />
+        </Squircle>
+      ) : (
+        <CollectionSquircle collection={collection} />
+      );
+
+      const title = collection.permission
+        ? t("All members")
+        : collection.displayName;
+
+      const subtitle = !inheritsCollection
+        ? isParentRestricted
+          ? t("Restricted by parent document")
+          : t("Does not inherit collection permissions")
+        : collection.permission
+          ? t("Everyone in the workspace")
+          : t("Everyone in the collection");
+
+      const tooltipContent = !inheritsCollection
+        ? isParentRestricted
+          ? t("Restricted by a parent document")
+          : t("Does not inherit permissions from the collection")
+        : undefined;
+
+      return (
+        <ListItem
+          image={image}
+          title={title}
+          subtitle={subtitle}
+          actions={
+            canChangeCollectionInheritance ? (
+              <div style={{ marginRight: -8 }}>
+                <CollectionPermissionSelect
+                  options={collectionInheritanceOptions}
+                  value={inheritsCollection ? INHERIT_VALUE : NO_ACCESS_VALUE}
+                  onChange={handleChangeCollectionInheritance}
+                  label={t("Collection permissions")}
+                  labelHidden
+                  nude
+                />
+              </div>
+            ) : (
+              <AccessTooltip content={tooltipContent}>
+                {inheritsCollection
+                  ? collection.permission
+                    ? inheritedAccessLabel
+                    : t("Can view")
+                  : t("No access")}
+              </AccessTooltip>
+            )
+          }
+        />
+      );
+    };
 
     return (
       <Wrapper>
@@ -127,41 +283,16 @@ export const AccessControlList = observer(
             </>
           ) : collection && canCollection.readDocument ? (
             <>
-              {collection.permission ? (
-                <ListItem
-                  image={
-                    <Squircle color={theme.accent} size={AvatarSize.Medium}>
-                      <UserIcon color={theme.accentText} size={16} />
-                    </Squircle>
-                  }
-                  title={t("All members")}
-                  subtitle={t("Everyone in the workspace")}
-                  actions={
-                    <AccessTooltip>
-                      {collection?.permission === CollectionPermission.ReadWrite
-                        ? t("Can edit")
-                        : t("Can view")}
-                    </AccessTooltip>
-                  }
-                />
-              ) : usersInCollection ? (
-                <ListItem
-                  image={<CollectionSquircle collection={collection} />}
-                  title={collection.displayName}
-                  subtitle={t("Everyone in the collection")}
-                  actions={<AccessTooltip>{t("Can view")}</AccessTooltip>}
-                />
-              ) : isMember ? null : (
-                <ListItem
-                  image={<Avatar model={user} />}
-                  title={user.name}
-                  subtitle={t("You have full access")}
-                  actions={
-                    collection.isPersonal ? undefined : (
-                      <AccessTooltip>{t("Can edit")}</AccessTooltip>
-                    )
-                  }
-                />
+              {collection.isPersonal ? (
+                isMember ? null : (
+                  <ListItem
+                    image={<Avatar model={user} />}
+                    title={user.name}
+                    subtitle={t("You have full access")}
+                  />
+                )
+              ) : (
+                renderCollectionAccessRow()
               )}
               {showLoading ? (
                 <Placeholder />
@@ -196,7 +327,7 @@ export const AccessControlList = observer(
                   invitedInSession={invitedInSession}
                 />
               )}
-              {!ownerId && (
+              {!ownerId && inheritsCollection && (
                 <ListItem
                   image={
                     <Squircle color={theme.accent} size={AvatarSize.Medium}>
@@ -295,6 +426,10 @@ function useUsersInCollection(collection?: Collection) {
       : users.inCollection(collection.id).length > 1
     : false;
 }
+
+const CollectionPermissionSelect = styled(InputSelect)`
+  color: ${s("textSecondary")};
+`;
 
 const Wrapper = styled(Flex)`
   flex-direction: column;

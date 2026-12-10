@@ -9,7 +9,10 @@ import type {
 import type { Command } from "prosemirror-state";
 import { NodeSelection, Plugin, TextSelection } from "prosemirror-state";
 import * as React from "react";
+import { getEventFiles } from "../../utils/files";
 import { sanitizeImageSrc, sanitizeUrl } from "../../utils/urls";
+import { AttachmentValidation } from "../../validations";
+import insertFiles from "../commands/insertFiles";
 import Caption from "../components/Caption";
 import ImageComponent, {
   imageClassName,
@@ -688,6 +691,39 @@ export default class Image extends SimpleImage {
         const attrs = { ...state.selection.node.attrs, layoutClass: null };
         const { selection } = state;
         dispatch?.(state.tr.setNodeMarkup(selection.from, undefined, attrs));
+        return true;
+      },
+      addImageToRow: (): Command => (state) => {
+        if (!(state.selection instanceof NodeSelection)) {
+          return false;
+        }
+        const { view } = this.editor;
+        const { node, to } = state.selection;
+        const { uploadFile, onFileUploadStart, onFileUploadStop, onNotice } =
+          this.editor.props;
+
+        if (!uploadFile || node.type.name !== "image") {
+          return false;
+        }
+
+        const inputElement = document.createElement("input");
+        inputElement.type = "file";
+        inputElement.multiple = true;
+        inputElement.accept = AttachmentValidation.imageContentTypes.join(", ");
+        inputElement.onchange = (event) => {
+          const files = getEventFiles(event);
+          void insertFiles(view, event, to, files, {
+            uploadFile,
+            onFileUploadStart,
+            onFileUploadStop,
+            onNotice,
+            attrs: {
+              layoutClass: null,
+            },
+          });
+        };
+        inputElement.click();
+
         return true;
       },
       resizeImage:

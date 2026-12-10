@@ -7,6 +7,7 @@ import { find } from "es-toolkit/compat";
 import Flex from "../../components/Flex";
 import { s } from "../../styles";
 import { isExternalUrl, sanitizeImageSrc, sanitizeUrl } from "../../utils/urls";
+import { contentWidth } from "../lib/contentWidth";
 import { getDisplayUrl } from "../lib/uploadPlaceholder";
 import { EditorStyleHelper } from "../styles/EditorStyleHelper";
 import type { ComponentProps } from "../types";
@@ -88,6 +89,45 @@ const Image = (props: Props) => {
   const [naturalHeight, setNaturalHeight] = React.useState(node.attrs.height);
   const lastTapTimeRef = React.useRef(0);
   const ref = React.useRef<HTMLDivElement>(null);
+  const getMaxWidth = React.useCallback(() => {
+    const el = ref.current;
+    if (!el) {
+      return Infinity;
+    }
+    const pageWidth = contentWidth(el);
+    const paragraph = el.closest("p");
+    const wrapper = el.closest(".component-image");
+
+    if (!paragraph || !wrapper || layoutClass) {
+      return pageWidth;
+    }
+
+    const rowImages = Array.from(paragraph.children).filter(
+      (child): child is HTMLElement =>
+        child.classList.contains("component-image") &&
+        !!child.querySelector(
+          ":scope > .image:not(.image-icon, .image-left-50, .image-right-50, .image-full-width)"
+        )
+    );
+
+    if (rowImages.length <= 1) {
+      return pageWidth;
+    }
+
+    const gap = 12;
+    const totalGap = gap * (rowImages.length - 1);
+    const otherWidth = rowImages.reduce(
+      (sum, item) =>
+        item === wrapper ? sum : sum + item.getBoundingClientRect().width,
+      0
+    );
+
+    return Math.max(
+      InlineIconMaxWidth,
+      Math.floor(pageWidth - otherWidth - totalGap)
+    );
+  }, [layoutClass]);
+
   const { width, height, handlePointerDown, handleDoubleClick, dragging } =
     useDragResize({
       width: node.attrs.width ?? naturalWidth,
@@ -96,6 +136,7 @@ const Image = (props: Props) => {
       naturalHeight,
       onChangeSize,
       ref,
+      getMaxWidth,
     });
 
   const isFullWidth = layoutClass === "full-width";

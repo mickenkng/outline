@@ -1322,6 +1322,44 @@ img.ProseMirror-separator:has(+ .component-image) {
   position: absolute;
 }
 
+// Render multiple centered images in the same paragraph as a centered row
+// whose total width is constrained to the page width.
+p:has(
+  > .component-image:has(> .image:not(.image-icon, .image-left-50, .image-right-50, .image-full-width))
+  ~ .component-image:has(> .image:not(.image-icon, .image-left-50, .image-right-50, .image-full-width))
+),
+p:has(
+  > .image:not(.image-icon, .image-left-50, .image-right-50, .image-full-width)
+  ~ .image:not(.image-icon, .image-left-50, .image-right-50, .image-full-width)
+) {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 12px;
+  max-width: 100%;
+
+  > .component-image:has(> .image:not(.image-icon, .image-left-50, .image-right-50, .image-full-width)),
+  > .image:not(.image-icon, .image-left-50, .image-right-50, .image-full-width) {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    clear: none;
+  }
+
+  > .component-image > .image {
+    clear: none;
+    max-width: 100%;
+  }
+
+  > .component-image > .image .${EditorStyleHelper.imageWrapper},
+  > .component-image > .image .${EditorStyleHelper.imageWrapper} img,
+  > .image > img {
+    max-width: 100%;
+    height: auto;
+  }
+}
+
 // Let paragraphs of floated images collapse so consecutive floats line up
 p:has(> .component-image > .image-left-50, > .component-image > .image-right-50) {
   min-height: 0;

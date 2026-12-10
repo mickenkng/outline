@@ -79,6 +79,8 @@ type Params = {
   isLocked?: boolean;
   /** The height to width ratio kept while locked. Defaults to the natural ratio, then the ratio at drag start. */
   aspectRatio?: number;
+  /** Optional override to compute the maximum allowed width at drag start. */
+  getMaxWidth?: () => number;
 };
 
 const cornerDirections: DragDirection[] = [
@@ -98,6 +100,7 @@ export default function useDragResize(props: Params): ReturnValue {
     ref,
     isCentered = true,
     isLocked = true,
+    getMaxWidth,
   } = props;
   const aspectRatio =
     props.aspectRatio ??
@@ -185,9 +188,13 @@ export default function useDragResize(props: Params): ReturnValue {
       // natural size.
       const toWidth = (newWidth: number) => {
         const constrained = constrainWidth(newWidth, maxWidth);
+        const fullWidth = ref.current ? contentWidth(ref.current) : maxWidth;
+        const isRowConstrained = maxWidth < fullWidth;
         return {
           stored:
-            newWidth >= maxWidth && naturalWidth >= maxWidth
+            !isRowConstrained &&
+            newWidth >= maxWidth &&
+            naturalWidth >= maxWidth
               ? naturalWidth
               : constrained,
         };
@@ -257,6 +264,7 @@ export default function useDragResize(props: Params): ReturnValue {
       minHeight,
       constrainWidth,
       isCentered,
+      ref,
     ]
   );
 
@@ -324,7 +332,11 @@ export default function useDragResize(props: Params): ReturnValue {
       event.stopPropagation();
 
       // Calculate constraints once at the start of dragging as it's relatively expensive operation
-      const max = ref.current ? contentWidth(ref.current) : Infinity;
+      const max = getMaxWidth
+        ? getMaxWidth()
+        : ref.current
+          ? contentWidth(ref.current)
+          : Infinity;
       setMaxWidth(max);
 
       // When no width has been set yet the element is displayed at full width,

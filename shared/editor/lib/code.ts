@@ -33,6 +33,17 @@ export const codeLanguages: Record<string, CodeLanguage> = {
     label: "ABAP",
     loader: () => import("refractor/abap").then((m) => m.default),
   },
+  "arista-eos": {
+    lang: "arista-eos",
+    label: "Arista EOS",
+    loader: () => import("./languages/aristaEos").then((m) => m.default),
+  },
+  eos: {
+    lang: "arista-eos",
+    label: "Arista EOS",
+    alias: true,
+    loader: () => import("./languages/aristaEos").then((m) => m.default),
+  },
   bash: {
     lang: "bash",
     label: "Bash",
@@ -52,6 +63,23 @@ export const codeLanguages: Record<string, CodeLanguage> = {
     lang: "csharp",
     label: "C#",
     loader: () => import("refractor/csharp").then((m) => m.default),
+  },
+  "cisco-ios": {
+    lang: "cisco-ios",
+    label: "Cisco IOS",
+    loader: () => import("./languages/ciscoIos").then((m) => m.default),
+  },
+  cisco: {
+    lang: "cisco-ios",
+    label: "Cisco IOS",
+    alias: true,
+    loader: () => import("./languages/ciscoIos").then((m) => m.default),
+  },
+  ios: {
+    lang: "cisco-ios",
+    label: "Cisco IOS",
+    alias: true,
+    loader: () => import("./languages/ciscoIos").then((m) => m.default),
   },
   css: {
     lang: "css",
@@ -98,6 +126,17 @@ export const codeLanguages: Record<string, CodeLanguage> = {
     label: "Fortran",
     loader: () => import("refractor/fortran").then((m) => m.default),
   },
+  fortios: {
+    lang: "fortios",
+    label: "FortiOS",
+    loader: () => import("./languages/fortiOs").then((m) => m.default),
+  },
+  fortigate: {
+    lang: "fortios",
+    label: "FortiOS",
+    alias: true,
+    loader: () => import("./languages/fortiOs").then((m) => m.default),
+  },
   go: {
     lang: "go",
     label: "Go",
@@ -128,6 +167,17 @@ export const codeLanguages: Record<string, CodeLanguage> = {
     label: "HTML",
     loader: () => import("refractor/markup").then((m) => m.default),
   },
+  "huawei-vrp": {
+    lang: "huawei-vrp",
+    label: "Huawei VRP",
+    loader: () => import("./languages/huaweiVrp").then((m) => m.default),
+  },
+  vrp: {
+    lang: "huawei-vrp",
+    label: "Huawei VRP",
+    alias: true,
+    loader: () => import("./languages/huaweiVrp").then((m) => m.default),
+  },
   ini: {
     lang: "ini",
     label: "INI",
@@ -152,6 +202,17 @@ export const codeLanguages: Record<string, CodeLanguage> = {
     lang: "jsx",
     label: "JSX",
     loader: () => import("refractor/jsx").then((m) => m.default),
+  },
+  junos: {
+    lang: "junos",
+    label: "Juniper Junos",
+    loader: () => import("./languages/junos").then((m) => m.default),
+  },
+  juniper: {
+    lang: "junos",
+    label: "Juniper Junos",
+    alias: true,
+    loader: () => import("./languages/junos").then((m) => m.default),
   },
   kotlin: {
     lang: "kotlin",
@@ -193,6 +254,23 @@ export const codeLanguages: Record<string, CodeLanguage> = {
     label: "Mermaid",
     alias: true,
     loader: () => import("refractor/mermaid").then((m) => m.default),
+  },
+  routeros: {
+    lang: "routeros",
+    label: "MikroTik RouterOS",
+    loader: () => import("./languages/routerOs").then((m) => m.default),
+  },
+  mikrotik: {
+    lang: "routeros",
+    label: "MikroTik RouterOS",
+    alias: true,
+    loader: () => import("./languages/routerOs").then((m) => m.default),
+  },
+  ros: {
+    lang: "routeros",
+    label: "MikroTik RouterOS",
+    alias: true,
+    loader: () => import("./languages/routerOs").then((m) => m.default),
   },
   nginx: {
     lang: "nginx",
@@ -328,6 +406,11 @@ export const codeLanguages: Record<string, CodeLanguage> = {
     lang: "vhdl",
     label: "VHDL",
     loader: () => import("refractor/vhdl").then((m) => m.default),
+  },
+  vyos: {
+    lang: "vyos",
+    label: "VyOS",
+    loader: () => import("./languages/vyos").then((m) => m.default),
   },
   yaml: {
     lang: "yaml",

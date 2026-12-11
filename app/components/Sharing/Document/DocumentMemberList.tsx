@@ -21,6 +21,7 @@ import { homePath } from "~/utils/routeHelpers";
 import { ListItem } from "../components/ListItem";
 import { GroupMembersPopover } from "../components";
 import { showErrorToast } from "../components/toasts";
+import { promptRecursivePermissions } from "./ApplyPermissionsRecursivelyDialog";
 import DocumentMemberListItem from "./DocumentMemberListItem";
 import ButtonLink from "~/components/ButtonLink";
 
@@ -34,7 +35,7 @@ type Props = {
 };
 
 function DocumentMemberList({ document, invitedInSession }: Props) {
-  const { userMemberships, groupMemberships } = useStores();
+  const { dialogs, userMemberships, groupMemberships } = useStores();
 
   const user = useCurrentUser();
   const history = useHistory();
@@ -72,12 +73,25 @@ function DocumentMemberList({ document, invitedInSession }: Props) {
       permission: DocumentPermission,
       owner: boolean
     ) => {
+      const recursive = await promptRecursivePermissions(dialogs, {
+        document,
+        title: t("Apply permissions to nested documents?"),
+        description: t(
+          "This document contains nested documents. Would you like to apply this permission change recursively to all nested documents, or only to this document?"
+        ),
+      });
+
+      if (recursive === null) {
+        return;
+      }
+
       try {
         await userMemberships.create({
           documentId: document.id,
           userId: userToUpdate.id,
           permission,
           owner,
+          recursive,
         });
         toast.success(
           t(`Permissions for {{ userName }} updated`, {
@@ -88,7 +102,7 @@ function DocumentMemberList({ document, invitedInSession }: Props) {
         showErrorToast(err);
       }
     },
-    [t, userMemberships, document]
+    [dialogs, t, userMemberships, document]
   );
 
   // Order owners first, then newly added users during the current editing
@@ -203,10 +217,28 @@ function DocumentMemberList({ document, invitedInSession }: Props) {
                             groupId: membership.groupId,
                           });
                         } else {
+                          const recursive = await promptRecursivePermissions(
+                            dialogs,
+                            {
+                              document,
+                              title: t(
+                                "Apply permissions to nested documents?"
+                              ),
+                              description: t(
+                                "This document contains nested documents. Would you like to apply this permission change recursively to all nested documents, or only to this document?"
+                              ),
+                            }
+                          );
+
+                          if (recursive === null) {
+                            return;
+                          }
+
                           await groupMemberships.create({
                             documentId: document.id,
                             groupId: membership.groupId,
                             permission,
+                            recursive,
                           });
                         }
                       } catch (err) {

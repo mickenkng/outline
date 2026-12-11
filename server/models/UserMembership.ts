@@ -246,9 +246,10 @@ class UserMembership extends IdModel<
     options: SaveOptions<UserMembership> & {
       documentId?: string;
       childDocumentIds?: string[];
+      recursive?: boolean;
     }
   ) {
-    if (model.sourceId || !model.documentId) {
+    if (model.sourceId || !model.documentId || options.recursive === false) {
       return;
     }
 
@@ -276,9 +277,11 @@ class UserMembership extends IdModel<
   @AfterUpdate
   static async updateSourcedMemberships(
     model: UserMembership,
-    options: SaveOptions<UserMembership>
+    options: SaveOptions<UserMembership> & {
+      recursive?: boolean;
+    }
   ) {
-    if (model.sourceId || !model.documentId) {
+    if (model.sourceId || !model.documentId || options.recursive === false) {
       return;
     }
 

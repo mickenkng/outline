@@ -9,4 +9,9 @@ declare module "sequelize" {
     /** Values for named or positional placeholders in literal where clauses. */
     replacements?: BindOrReplacements;
   }
+
+  interface SaveOptions<TAttributes> {
+    /** Whether document membership changes should propagate recursively to nested documents. */
+    recursive?: boolean;
+  }
 }

@@ -30,6 +30,7 @@ import { PermissionAction } from "../components/PermissionAction";
 import { SearchInput } from "../components/SearchInput";
 import { Suggestions } from "../components/Suggestions";
 import { AccessControlList } from "./AccessControlList";
+import { promptRecursivePermissions } from "./ApplyPermissionsRecursivelyDialog";
 
 type Props = {
   /** The document to share. */
@@ -53,7 +54,7 @@ function SharePopover({
   const can = usePolicy(document);
   const teamCan = usePolicy(team);
   const inviteRole = teamCan.addGuest ? UserRole.Guest : team.defaultUserRole;
-  const { shares } = useStores();
+  const { shares, dialogs } = useStores();
   const share = shares.getByDocumentId(document.id);
   const sharedParent = shares.getByDocumentParents(document);
   const [hasRendered, setHasRendered] = React.useState(visible);
@@ -112,7 +113,7 @@ function SharePopover({
   useKeyDown(
     "Escape",
     (ev) => {
-      if (!visible) {
+      if (!visible || dialogs.modalStack.size > 0) {
         return;
       }
       ev.preventDefault();
@@ -181,6 +182,18 @@ function SharePopover({
         name: t("Invite"),
         section: UserSection,
         perform: async () => {
+          const recursive = await promptRecursivePermissions(dialogs, {
+            document,
+            title: t("Apply permissions to nested documents?"),
+            description: t(
+              "This document contains nested documents. Would you like to apply these permissions recursively to all nested documents, or only to this document?"
+            ),
+          });
+
+          if (recursive === null) {
+            return;
+          }
+
           const invited = await Promise.all(
             pendingIds.map(async (idOrEmail) => {
               let user, group;
@@ -208,6 +221,7 @@ function SharePopover({
                   userId: user.id,
                   permission: membershipPermission,
                   owner: isOwnerInvite || undefined,
+                  recursive,
                 });
                 return user;
               }
@@ -217,6 +231,7 @@ function SharePopover({
                   documentId: document.id,
                   groupId: group.id,
                   permission: membershipPermission,
+                  recursive,
                 });
                 return group;
               }
@@ -279,7 +294,8 @@ function SharePopover({
         },
       }),
     [
-      document.id,
+      dialogs,
+      document,
       groupMemberships,
       groups,
       hidePicker,

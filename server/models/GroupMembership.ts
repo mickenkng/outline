@@ -238,9 +238,10 @@ class GroupMembership extends ParanoidModel<
     options: SaveOptions<GroupMembership> & {
       documentId?: string;
       childDocumentIds?: string[];
+      recursive?: boolean;
     }
   ) {
-    if (model.sourceId || !model.documentId) {
+    if (model.sourceId || !model.documentId || options.recursive === false) {
       return;
     }
 
@@ -261,9 +262,11 @@ class GroupMembership extends ParanoidModel<
   @AfterUpdate
   static async updateSourcedMemberships(
     model: GroupMembership,
-    options: SaveOptions<GroupMembership>
+    options: SaveOptions<GroupMembership> & {
+      recursive?: boolean;
+    }
   ) {
-    if (model.sourceId || !model.documentId) {
+    if (model.sourceId || !model.documentId || options.recursive === false) {
       return;
     }
 

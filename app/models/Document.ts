@@ -43,6 +43,7 @@ import type { Searchable } from "./interfaces/Searchable";
 type SaveOptions = JSONObject & {
   publish?: boolean;
   autosave?: boolean;
+  recursive?: boolean;
 };
 
 export default class Document extends ArchivableModel implements Searchable {

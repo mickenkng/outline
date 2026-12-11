@@ -30,6 +30,7 @@ import { Separator } from "../components";
 import { ListItem } from "../components/ListItem";
 import { Placeholder } from "../components/Placeholder";
 import { showErrorToast } from "../components/toasts";
+import { promptRecursivePermissions } from "./ApplyPermissionsRecursivelyDialog";
 import DocumentMemberList from "./DocumentMemberList";
 import PublicAccess from "./PublicAccess";
 
@@ -68,7 +69,8 @@ export const AccessControlList = observer(
     const collection = document.collection;
     const usersInCollection = useUsersInCollection(collection);
     const user = useCurrentUser();
-    const { documents, groupMemberships, userMemberships, users } = useStores();
+    const { dialogs, documents, groupMemberships, userMemberships, users } =
+      useStores();
     const collectionSharingDisabled = document.collection?.sharing === false;
     const team = useCurrentTeam();
     const can = usePolicy(document);
@@ -143,28 +145,58 @@ export const AccessControlList = observer(
           return;
         }
 
+        const recursive = await promptRecursivePermissions(dialogs, {
+          document,
+          title: t("Apply permissions to nested documents?"),
+          description: nextInherit
+            ? t(
+                "This document contains nested documents. Would you like to restore collection permissions recursively for all nested documents, or only for this document?"
+              )
+            : t(
+                "This document contains nested documents. Would you like to remove collection permissions recursively for all nested documents, or only for this document?"
+              ),
+        });
+
+        if (recursive === null) {
+          return;
+        }
+
         try {
-          await document.save({
-            inheritCollectionPermissions: nextInherit,
-          });
+          await document.save(
+            {
+              inheritCollectionPermissions: nextInherit,
+            },
+            { recursive }
+          );
           await Promise.all([
             userMemberships.fetchDocumentMemberships({ id: document.id }),
             groupMemberships.fetchPage({ documentId: document.id }),
           ]);
           toast.success(
             nextInherit
-              ? t(
-                  "Collection permissions restored for this document and its nested documents"
-                )
-              : t(
-                  "Collection permissions removed for this document and its nested documents"
-                )
+              ? recursive
+                ? t(
+                    "Collection permissions restored for this document and its nested documents"
+                  )
+                : t("Collection permissions restored for this document")
+              : recursive
+                ? t(
+                    "Collection permissions removed for this document and its nested documents"
+                  )
+                : t("Collection permissions removed for this document")
           );
         } catch (err) {
           showErrorToast(err);
         }
       },
-      [document, groupMemberships, inheritsCollection, t, userMemberships]
+      [
+        dialogs,
+        document,
+        groupMemberships,
+        inheritsCollection,
+        t,
+        userMemberships,
+      ]
     );
 
     const canChangeCollectionInheritance =

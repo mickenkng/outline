@@ -1326,7 +1326,11 @@ class Document extends ArchivableModel<
    * @returns a promise that resolves once the owner is saved.
    * @throws ValidationError when the user cannot be an owner.
    */
-  addOwner = async (ctx: Context, userId: string): Promise<void> => {
+  addOwner = async (
+    ctx: Context,
+    userId: string,
+    options?: { recursive?: boolean }
+  ): Promise<void> => {
     const ownerIds = await this.lockOwnerIds(ctx);
 
     if (!ownerIds.includes(userId)) {
@@ -1339,7 +1343,7 @@ class Document extends ArchivableModel<
       await this.saveWithCtx(ctx, { silent: true });
     }
 
-    await this.grantOwnerAccess(ctx, [userId]);
+    await this.grantOwnerAccess(ctx, [userId], options);
   };
 
   /**
@@ -1370,11 +1374,17 @@ class Document extends ArchivableModel<
    *
    * @param ctx the API context containing the acting user and transaction.
    * @param userIds the IDs of the owners.
+   * @param options optional settings controlling recursive propagation to nested documents.
    * @returns a promise that resolves once the memberships are saved.
    */
-  grantOwnerAccess = async (ctx: Context, userIds: string[]): Promise<void> => {
+  grantOwnerAccess = async (
+    ctx: Context,
+    userIds: string[],
+    options?: { recursive?: boolean }
+  ): Promise<void> => {
     const { user } = ctx.auth;
     const { transaction } = ctx;
+    const recursive = options?.recursive ?? true;
 
     for (const userId of userIds) {
       const membership = await UserMembership.findOneForUpdate(
@@ -1383,19 +1393,28 @@ class Document extends ArchivableModel<
       );
 
       if (!membership) {
-        await UserMembership.createWithCtx(ctx, {
-          userId,
-          documentId: this.id,
-          permission: DocumentPermission.Admin,
-          createdById: user.id,
-        });
+        await UserMembership.create(
+          {
+            userId,
+            documentId: this.id,
+            permission: DocumentPermission.Admin,
+            createdById: user.id,
+          },
+          { ...toHookContext(ctx), recursive }
+        );
         continue;
       }
 
+      const wasSourced = !!membership.sourceId;
       membership.permission = DocumentPermission.Admin;
       membership.sourceId = null;
       if (membership.changed()) {
-        await membership.save(toHookContext(ctx));
+        await membership.save({ ...toHookContext(ctx), recursive });
+        if (wasSourced && recursive) {
+          await UserMembership.recreateSourcedMemberships(membership, {
+            transaction,
+          });
+        }
       }
     }
   };

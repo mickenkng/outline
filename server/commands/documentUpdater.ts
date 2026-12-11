@@ -35,6 +35,8 @@ type Props = {
   insightsEnabled?: boolean;
   /** Whether the document inherits permissions from its parent collection */
   inheritCollectionPermissions?: boolean;
+  /** Whether permission inheritance changes should apply recursively to nested documents */
+  recursive?: boolean;
   /** The edit mode: "replace", "append", "prepend", or "patch" */
   editMode?: TextEditMode;
   /** The document revision the changes are based on, the update is rejected if it no longer matches */
@@ -72,6 +74,7 @@ export default async function documentUpdater(
     preferences,
     insightsEnabled,
     inheritCollectionPermissions,
+    recursive = true,
     editMode,
     findText,
     lastRevision,
@@ -207,7 +210,7 @@ export default async function documentUpdater(
   if (permissionInheritanceChanged) {
     if (!inheritCollectionPermissions) {
       // Ensure the acting user has a direct manage membership on the document
-      // (and its published descendants) so it cannot become inaccessible.
+      // (and its published descendants when recursive) so it cannot become inaccessible.
       const existingMembership = await UserMembership.findOneForUpdate(
         { documentId: document.id, userId: user.id },
         { transaction }
@@ -221,7 +224,7 @@ export default async function documentUpdater(
             permission: DocumentPermission.Admin,
             createdById: user.id,
           },
-          toHookContext(ctx)
+          { ...toHookContext(ctx), recursive }
         );
       } else if (
         existingMembership.permission !== DocumentPermission.Admin ||
@@ -230,9 +233,9 @@ export default async function documentUpdater(
         const wasSourced = !!existingMembership.sourceId;
         existingMembership.permission = DocumentPermission.Admin;
         existingMembership.sourceId = null;
-        await existingMembership.save(toHookContext(ctx));
+        await existingMembership.save({ ...toHookContext(ctx), recursive });
 
-        if (wasSourced) {
+        if (wasSourced && recursive) {
           await UserMembership.recreateSourcedMemberships(existingMembership, {
             transaction,
           });
@@ -240,10 +243,12 @@ export default async function documentUpdater(
       }
     }
 
-    const childDocumentIds = await document.findAllChildDocumentIds(undefined, {
-      transaction,
-      paranoid: false,
-    });
+    const childDocumentIds = recursive
+      ? await document.findAllChildDocumentIds(undefined, {
+          transaction,
+          paranoid: false,
+        })
+      : [];
 
     if (childDocumentIds.length > 0) {
       await Document.update(

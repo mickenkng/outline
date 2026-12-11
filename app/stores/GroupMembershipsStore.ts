@@ -55,11 +55,13 @@ export default class GroupMembershipsStore extends Store<GroupMembership> {
     documentId,
     groupId,
     permission,
+    recursive,
   }: {
     collectionId?: string;
     documentId?: string;
     groupId: string;
     permission?: CollectionPermission | DocumentPermission;
+    recursive?: boolean;
   }) {
     const res = collectionId
       ? await client.post("/collections.add_group", {
@@ -71,6 +73,7 @@ export default class GroupMembershipsStore extends Store<GroupMembership> {
           id: documentId,
           groupId,
           permission,
+          recursive,
         });
     invariant(res?.data, "Membership data should be available");
 

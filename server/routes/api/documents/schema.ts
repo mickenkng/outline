@@ -435,6 +435,9 @@ export const DocumentsUpdateSchema = BaseSchema.extend({
     /** Boolean to denote if the doc inherits permissions from its collection */
     inheritCollectionPermissions: z.boolean().optional(),
 
+    /** Whether permission inheritance changes should apply recursively to nested docs */
+    recursive: z.boolean().optional(),
+
     /** Boolean to denote if the doc should be published */
     publish: z.boolean().optional(),
 
@@ -685,6 +688,8 @@ export const DocumentsAddUserSchema = BaseSchema.extend({
     permission: z.enum(DocumentPermission).optional(),
     /** Whether the user is an owner of the document, owners can manage it */
     owner: z.boolean().optional(),
+    /** Whether permissions should apply recursively to nested documents */
+    recursive: z.boolean().optional(),
   }),
 }).refine(
   (req) =>
@@ -709,6 +714,8 @@ export const DocumentsAddGroupSchema = BaseSchema.extend({
   body: BaseIdSchema.extend({
     groupId: z.uuid(),
     permission: z.enum(DocumentPermission).optional(),
+    /** Whether permissions should apply recursively to nested documents */
+    recursive: z.boolean().optional(),
   }),
 });
 

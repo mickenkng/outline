@@ -1380,6 +1380,7 @@ router.post(
       id,
       insightsEnabled,
       inheritCollectionPermissions,
+      recursive,
       publish,
       collectionId,
       ...input
@@ -1442,6 +1443,7 @@ router.post(
       collectionId,
       insightsEnabled,
       inheritCollectionPermissions,
+      recursive,
       editorVersion,
     });
 
@@ -1873,7 +1875,7 @@ router.post(
   async (ctx: Context<T.DocumentsAddUserReq>) => {
     const { transaction } = ctx;
     const { user: actor } = ctx.auth;
-    const { id, userId, permission, owner } = ctx.input.body;
+    const { id, userId, permission, owner, recursive = true } = ctx.input.body;
 
     // Users can only change their own ownership, not their own access.
     const isSelf = userId === actor.id;
@@ -1919,7 +1921,7 @@ router.post(
 
     if (owner) {
       authorize(actor, "manageOwners", document);
-      await document.addOwner(ctx, userId);
+      await document.addOwner(ctx, userId, { recursive });
 
       const membership = await UserMembership.findOne({
         where: { documentId: document.id, userId },
@@ -1969,9 +1971,9 @@ router.post(
         membership.permission = permission;
         // disconnect from the source if the permission is manually updated
         membership.sourceId = null;
-        await membership.save(toHookContext(ctx));
+        await membership.save({ ...toHookContext(ctx), recursive });
 
-        if (wasSourced) {
+        if (wasSourced && recursive) {
           await UserMembership.recreateSourcedMemberships(membership, {
             transaction,
           });
@@ -1986,7 +1988,7 @@ router.post(
           permission: permission || user.defaultDocumentPermission,
           createdById: actor.id,
         },
-        toHookContext(ctx)
+        { ...toHookContext(ctx), recursive }
       );
     }
 
@@ -2069,7 +2071,7 @@ router.post(
   validate(T.DocumentsAddGroupSchema),
   transaction(),
   async (ctx: Context<T.DocumentsAddGroupsReq>) => {
-    const { id, groupId, permission } = ctx.input.body;
+    const { id, groupId, permission, recursive = true } = ctx.input.body;
     const { transaction } = ctx;
     const { user } = ctx.auth;
 
@@ -2098,9 +2100,9 @@ router.post(
         membership.permission = permission;
         // disconnect from the source if the permission is manually updated
         membership.sourceId = null;
-        await membership.save(toHookContext(ctx));
+        await membership.save({ ...toHookContext(ctx), recursive });
 
-        if (wasSourced) {
+        if (wasSourced && recursive) {
           await GroupMembership.recreateSourcedMemberships(membership, {
             transaction,
           });
@@ -2114,7 +2116,7 @@ router.post(
           permission: permission ?? DocumentPermission.ReadWrite,
           createdById: user.id,
         },
-        toHookContext(ctx)
+        { ...toHookContext(ctx), recursive }
       );
     }
 

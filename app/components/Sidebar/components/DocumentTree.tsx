@@ -21,10 +21,14 @@ import { useComputed } from "~/hooks/useComputed";
 import useStores from "~/hooks/useStores";
 import { useScrollMargin } from "../hooks/useScrollMargin";
 import DocumentLink from "./DocumentLink";
-import { useDraggedItemId, useSidebarScrollElement } from "./DragActiveContext";
+import {
+  useDraggedItemIds,
+  useSidebarScrollElement,
+} from "./DragActiveContext";
 import { isActiveSidebarContext, useSidebarContext } from "./SidebarContext";
 import { useSidebarExpansion } from "./SidebarExpansionContext";
 import { useSidebarNavigation } from "./SidebarNavigation";
+import type { SelectedSidebarDocument } from "./SidebarSelectionContext";
 
 // Approximate rendered row height, rows are measured once mounted.
 const ROW_HEIGHT = 30;
@@ -68,7 +72,7 @@ export const DocumentTree = observer(function DocumentTree({
   const sidebarContext = useSidebarContext();
   const activeSidebarContext = useActiveSidebarContext();
   const scrollElement = useSidebarScrollElement();
-  const draggedItemId = useDraggedItemId();
+  const draggedItemIds = useDraggedItemIds();
   const containerRef = React.useRef<HTMLDivElement>(null);
   const scrollMargin = useScrollMargin(containerRef, scrollElement);
   const activeDocument = documents.active;
@@ -111,28 +115,54 @@ export const DocumentTree = observer(function DocumentTree({
     [nodes, depth, parentId, collection, expansion, activeDraft]
   );
 
+  const rowsRef = React.useRef(rows);
+  React.useLayoutEffect(() => {
+    rowsRef.current = rows;
+  }, [rows]);
+
+  const getVisibleSelectionItems = React.useCallback(
+    (): SelectedSidebarDocument[] =>
+      rowsRef.current.map((row) => ({
+        id: row.node.id,
+        title: row.node.title,
+        collectionId: collection?.id ?? row.node.collectionId ?? "",
+        node: row.node,
+        depth: row.depth,
+      })),
+    [collection?.id]
+  );
+
   const activeIndex = React.useMemo(
     () => rows.findIndex((row) => row.node.id === activeDocument?.id),
     [rows, activeDocument?.id]
   );
-  const draggedIndex = React.useMemo(
-    () => rows.findIndex((row) => row.node.id === draggedItemId),
-    [rows, draggedItemId]
-  );
+  const draggedIndexes = React.useMemo(() => {
+    if (draggedItemIds.size === 0) {
+      return [];
+    }
+    const indexes: number[] = [];
+    for (let i = 0; i < rows.length; i += 1) {
+      if (draggedItemIds.has(rows[i].node.id)) {
+        indexes.push(i);
+      }
+    }
+    return indexes;
+  }, [rows, draggedItemIds]);
 
   // Keep the active row mounted so that it can scroll into view, and the
-  // dragged row so that it keeps its dragging state when it scrolls away.
+  // dragged rows so that they keep their dragging state when scrolling away.
   const rangeExtractor = React.useCallback(
     (range: Range) => {
       const indexes = new Set(defaultRangeExtractor(range));
-      for (const index of [activeIndex, draggedIndex]) {
-        if (index !== -1) {
-          indexes.add(index);
-        }
+      if (activeIndex !== -1) {
+        indexes.add(activeIndex);
+      }
+      for (const index of draggedIndexes) {
+        indexes.add(index);
       }
       return [...indexes].sort((a, b) => a - b);
     },
-    [activeIndex, draggedIndex]
+    [activeIndex, draggedIndexes]
   );
 
   const getScrollElement = React.useCallback(
@@ -268,6 +298,8 @@ export const DocumentTree = observer(function DocumentTree({
             parentId={row.parentId}
             hasChildren={row.hasChildren}
             trailingAncestors={row.trailingAncestors}
+            getVisibleSelectionItems={getVisibleSelectionItems}
+            isDraggedInBatch={draggedItemIds.has(row.node.id)}
           />
         </Row>
       </React.Fragment>

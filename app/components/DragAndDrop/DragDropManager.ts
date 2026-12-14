@@ -17,6 +17,10 @@ export interface DragItem {
   icon?: ReactNode;
   /** Whether the dragged model is a draft. */
   isDraft?: boolean;
+  /** Optional count badge shown on the drag preview when dragging multiple items. */
+  badgeCount?: number;
+  /** Optional IDs of all items included in a multi-selection drag. */
+  selectedIds?: string[];
 }
 
 /** Reads the drag state for a drop target. */

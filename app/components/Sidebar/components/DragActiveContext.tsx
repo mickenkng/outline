@@ -2,6 +2,9 @@ import * as React from "react";
 import { useDragLayer } from "~/components/DragAndDrop";
 
 const DraggedItemContext = React.createContext<string | undefined>(undefined);
+const EMPTY_DRAGGED_IDS: ReadonlySet<string> = new Set();
+const DraggedItemIdsContext =
+  React.createContext<ReadonlySet<string>>(EMPTY_DRAGGED_IDS);
 
 const SidebarScrollContext = React.createContext<HTMLElement | null>(null);
 
@@ -20,21 +23,35 @@ export function useSidebarScrollElement(): HTMLElement | null {
 }
 
 /**
- * Subscribes once to the drag state and exposes the id of the dragged item via
- * context.
+ * Subscribes once to the drag state and exposes the id(s) of the dragged item(s)
+ * via context.
  *
- * Virtualized sidebar trees read this to keep the dragged row mounted for the
- * duration of a drag, so that the row keeps its dragging state.
+ * Virtualized sidebar trees read this to keep dragged rows mounted for the
+ * duration of a drag, so that rows keep their dragging state.
  */
 export function DragActiveProvider({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const { isDragging, itemId } = useDragLayer((monitor) => ({
-    isDragging: monitor.isDragging(),
-    itemId: monitor.getItem()?.id,
-  }));
+  const { isDragging, itemId, selectedIds } = useDragLayer((monitor) => {
+    const item = monitor.getItem();
+    return {
+      isDragging: monitor.isDragging(),
+      itemId: item?.id,
+      selectedIds: item?.selectedIds,
+    };
+  });
+
+  const draggedIds = React.useMemo<ReadonlySet<string>>(() => {
+    if (!isDragging || !itemId) {
+      return EMPTY_DRAGGED_IDS;
+    }
+    if (selectedIds && selectedIds.length > 0) {
+      return new Set(selectedIds);
+    }
+    return new Set([itemId]);
+  }, [isDragging, itemId, selectedIds]);
 
   // Expose drag state to CSS so per-row UI (e.g. the hover actions slot) can
   // be hidden for the duration of a drag without re-rendering
@@ -45,7 +62,9 @@ export function DragActiveProvider({
 
   return (
     <DraggedItemContext.Provider value={itemId}>
-      {children}
+      <DraggedItemIdsContext.Provider value={draggedIds}>
+        {children}
+      </DraggedItemIdsContext.Provider>
     </DraggedItemContext.Provider>
   );
 }
@@ -56,4 +75,14 @@ export function DragActiveProvider({
  */
 export function useDraggedItemId(): string | undefined {
   return React.useContext(DraggedItemContext);
+}
+
+/**
+ * Returns the set of all item IDs currently being dragged (including all items
+ * in a multi-selection drag).
+ *
+ * @returns set of currently dragged item IDs.
+ */
+export function useDraggedItemIds(): ReadonlySet<string> {
+  return React.useContext(DraggedItemIdsContext);
 }

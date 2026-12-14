@@ -80,6 +80,12 @@ export type DocumentRowProps = {
   dropToReparentRef?: React.Ref<HTMLDivElement>;
   /** Whether the row is an active drop target (visual highlight). */
   isActiveDropTarget?: boolean;
+  /** Whether the row is currently part of the sidebar multi-selection. */
+  isSelected?: boolean;
+  /** Capture mousedown handler for Ctrl/Cmd/Shift multi-selection. */
+  onSelectMouseDown?: (ev: React.MouseEvent<HTMLElement>) => void;
+  /** Capture click handler for Ctrl/Cmd/Shift multi-selection. */
+  onSelectClick?: (ev: React.MouseEvent<HTMLElement>) => void;
 
   /** Cursor element rendered above the row. */
   cursorBefore?: React.ReactNode;
@@ -138,6 +144,9 @@ function DocumentRow({
   parentRef,
   dropToReparentRef,
   isActiveDropTarget,
+  isSelected,
+  onSelectMouseDown,
+  onSelectClick,
   cursorBefore,
   cursorAfter,
   menu,
@@ -262,6 +271,7 @@ function DocumentRow({
       icon={icon}
       isActive={isActiveOverride ?? defaultIsActive}
       isActiveDrop={isActiveDropTarget}
+      isSelected={isSelected}
       label={labelElement}
       ellipsis={!isEditing}
       exact={false}
@@ -294,6 +304,8 @@ function DocumentRow({
           $isDragging={isDragging}
           $isMoving={isMoving}
           onKeyDown={handleKeyDown}
+          onMouseDownCapture={onSelectMouseDown}
+          onClickCapture={onSelectClick}
         >
           {dropToReparentRef ? (
             <div ref={dropToReparentRef}>{withImport}</div>

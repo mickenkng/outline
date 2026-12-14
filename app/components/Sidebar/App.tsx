@@ -38,6 +38,7 @@ import SharedWithMe from "./components/SharedWithMe";
 import SidebarButton from "./components/SidebarButton";
 import SidebarLink from "./components/SidebarLink";
 import { SidebarNavigationProvider } from "./components/SidebarNavigation";
+import { SidebarSelectionProvider } from "./components/SidebarSelectionContext";
 import Starred from "./components/Starred";
 import ToggleButton from "./components/ToggleButton";
 import TrashLink from "./components/TrashLink";
@@ -85,85 +86,87 @@ function AppSidebar() {
 
   return (
     <Sidebar hidden={!ui.readyToShow}>
-      <DragActiveProvider>
-        <DragPlaceholder />
+      <SidebarSelectionProvider>
+        <DragActiveProvider>
+          <DragPlaceholder />
 
-        <TeamMenu>
-          <SidebarButton
-            title={team.name}
-            image={<TeamLogo model={team} size={24} alt={t("Logo")} />}
-          >
-            {isMobile ? null : (
-              <Tooltip
-                content={t("Toggle sidebar")}
-                shortcut={`${metaDisplay}+.`}
-              >
-                <ToggleButton
-                  position="bottom"
-                  image={<SidebarIcon />}
-                  aria-label={
-                    ui.sidebarCollapsed
-                      ? t("Expand sidebar")
-                      : t("Collapse sidebar")
-                  }
-                  style={{ paddingInline: 4 }}
-                  onClick={() => {
-                    ui.toggleCollapsedSidebar();
-                    (document.activeElement as HTMLElement)?.blur();
-                  }}
-                />
-              </Tooltip>
-            )}
-          </SidebarButton>
-        </TeamMenu>
-        <Overflow>
-          <Section>
-            <SidebarLink
-              to={homePath()}
-              icon={<HomeIcon />}
-              exact={false}
-              label={t("Home")}
-              onClickIntent={Scenes.Home.preload}
-            />
-            <SidebarLink
-              to={searchPath()}
-              icon={<SearchIcon />}
-              label={t("Search")}
-              exact={false}
-              onClick={handleSearchClick}
-              onClickIntent={Scenes.Search.preload}
-            />
-            {can.createDocument && <DraftsLink />}
-          </Section>
-        </Overflow>
-        <Scrollable flex shadow ref={setScrollArea}>
-          <SidebarScrollProvider value={scrollArea}>
-            <SidebarNavigationProvider>
-              {sectionOrder.map((section) => (
-                <DraggableSection key={section} section={section}>
-                  {sectionContent[section]}
-                </DraggableSection>
-              ))}
-              {can.createDocument && (
-                <Section auto>
-                  <ArchiveLink />
-                </Section>
+          <TeamMenu>
+            <SidebarButton
+              title={team.name}
+              image={<TeamLogo model={team} size={24} alt={t("Logo")} />}
+            >
+              {isMobile ? null : (
+                <Tooltip
+                  content={t("Toggle sidebar")}
+                  shortcut={`${metaDisplay}+.`}
+                >
+                  <ToggleButton
+                    position="bottom"
+                    image={<SidebarIcon />}
+                    aria-label={
+                      ui.sidebarCollapsed
+                        ? t("Expand sidebar")
+                        : t("Collapse sidebar")
+                    }
+                    style={{ paddingInline: 4 }}
+                    onClick={() => {
+                      ui.toggleCollapsedSidebar();
+                      (document.activeElement as HTMLElement)?.blur();
+                    }}
+                  />
+                </Tooltip>
               )}
-            </SidebarNavigationProvider>
+            </SidebarButton>
+          </TeamMenu>
+          <Overflow>
             <Section>
-              {can.createDocument && <TrashLink />}
-              <DismissableSidebarAction
-                id="sidebar-import-hidden"
-                action={navigateToImport}
+              <SidebarLink
+                to={homePath()}
+                icon={<HomeIcon />}
+                exact={false}
+                label={t("Home")}
+                onClickIntent={Scenes.Home.preload}
               />
-              <DismissableSidebarAction
-                id="sidebar-invite-hidden"
-                action={inviteUser}
+              <SidebarLink
+                to={searchPath()}
+                icon={<SearchIcon />}
+                label={t("Search")}
+                exact={false}
+                onClick={handleSearchClick}
+                onClickIntent={Scenes.Search.preload}
               />
+              {can.createDocument && <DraftsLink />}
             </Section>
-          </SidebarScrollProvider>
-        </Scrollable>
-      </DragActiveProvider>
+          </Overflow>
+          <Scrollable flex shadow ref={setScrollArea}>
+            <SidebarScrollProvider value={scrollArea}>
+              <SidebarNavigationProvider>
+                {sectionOrder.map((section) => (
+                  <DraggableSection key={section} section={section}>
+                    {sectionContent[section]}
+                  </DraggableSection>
+                ))}
+                {can.createDocument && (
+                  <Section auto>
+                    <ArchiveLink />
+                  </Section>
+                )}
+              </SidebarNavigationProvider>
+              <Section>
+                {can.createDocument && <TrashLink />}
+                <DismissableSidebarAction
+                  id="sidebar-import-hidden"
+                  action={navigateToImport}
+                />
+                <DismissableSidebarAction
+                  id="sidebar-invite-hidden"
+                  action={inviteUser}
+                />
+              </Section>
+            </SidebarScrollProvider>
+          </Scrollable>
+        </DragActiveProvider>
+      </SidebarSelectionProvider>
       <HistoryNavigation />
     </Sidebar>
   );

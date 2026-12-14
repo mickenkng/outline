@@ -1,4 +1,5 @@
 import type { LocationDescriptor } from "history";
+import { transparentize } from "polished";
 import * as React from "react";
 import styled, { useTheme, css } from "styled-components";
 import { breakpoint } from "@shared/styles/breakpoint";
@@ -76,6 +77,8 @@ type Props = Omit<NavLinkProps, "to"> & {
   expanded?: boolean;
   /** Whether this link is the current active drop target for drag and drop */
   isActiveDrop?: boolean;
+  /** Whether this link is part of the sidebar multi-selection */
+  isSelected?: boolean;
   /** Whether this link represents a draft document */
   isDraft?: boolean;
   /** Nesting depth level for indentation (0-based) */
@@ -106,6 +109,7 @@ function SidebarLink({
   label,
   active,
   isActiveDrop,
+  isSelected,
   isDraft,
   menu,
   $showActions,
@@ -216,8 +220,10 @@ function SidebarLink({
       <Link
         as={href ? "a" : "button"}
         $isActiveDrop={isActiveDrop}
+        $isSelected={isSelected}
         $isDraft={isDraft}
         $disabled={disabled}
+        aria-selected={isSelected || undefined}
         style={active ? activeStyle : style}
         onClick={handleClick}
         onMouseEnter={handleMouseEnter}
@@ -239,8 +245,10 @@ function SidebarLink({
     <Link
       as={NavLink}
       $isActiveDrop={isActiveDrop}
+      $isSelected={isSelected}
       $isDraft={isDraft}
       $disabled={disabled}
+      aria-selected={isSelected || undefined}
       style={active ? activeStyle : style}
       activeStyle={isActiveDrop ? activeDropStyle : activeStyle}
       onClick={handleClick}
@@ -289,6 +297,7 @@ const HiddenDisclosure = styled(Disclosure)`
 
 const Link = styled.a<{
   $isActiveDrop?: boolean;
+  $isSelected?: boolean;
   $isDraft?: boolean;
   $disabled?: boolean;
 }>`
@@ -299,6 +308,18 @@ const Link = styled.a<{
   &[aria-current="page"] ${SidebarActions} {
     --background: ${s("sidebarActiveBackground")};
   }
+
+  ${(props) =>
+    props.$isSelected &&
+    !props.$isActiveDrop &&
+    css`
+      &,
+      ${hoveredOrMenuOpen} {
+        --background: ${transparentize(0.84, props.theme.accent)};
+        color: ${props.theme.text};
+      }
+      box-shadow: inset 2px 0 0 ${props.theme.accent};
+    `}
 
   ${(props) =>
     props.$isActiveDrop &&

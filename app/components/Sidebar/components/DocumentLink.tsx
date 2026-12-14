@@ -35,6 +35,10 @@ import DropCursor from "./DropCursor";
 import { childDepthFor, indentForDepth } from "./SidebarLink";
 import type { SidebarContextType } from "./SidebarContext";
 import { useSidebarContext } from "./SidebarContext";
+import {
+  type SelectedSidebarDocument,
+  useSidebarSelection,
+} from "./SidebarSelectionContext";
 
 type Props = {
   node: NavigationNode;
@@ -51,6 +55,10 @@ type Props = {
    * end of an expanded subtree can land beside one of them instead of inside.
    */
   trailingAncestors: FlattenedTreeNode[];
+  /** Returns visible documents in visual order for Shift+Click range selection. */
+  getVisibleSelectionItems?: () => SelectedSidebarDocument[];
+  /** Whether this row is included in an active multi-selection drag. */
+  isDraggedInBatch?: boolean;
 };
 
 /** A position in the document tree that a dragged document can be dropped at. */
@@ -59,6 +67,10 @@ type DropTarget = {
   index: number;
   depth: number;
 };
+
+const isInteractiveChild = (target: EventTarget | null) =>
+  target instanceof Element &&
+  !!target.closest("button, input, textarea, [role='menuitem']");
 
 const DocumentLink = observer(function DocumentLink({
   node,
@@ -71,6 +83,8 @@ const DocumentLink = observer(function DocumentLink({
   parentId,
   hasChildren,
   trailingAncestors,
+  getVisibleSelectionItems,
+  isDraggedInBatch,
 }: Props) {
   const { documents } = useStores();
   const { t } = useTranslation();
@@ -83,7 +97,12 @@ const DocumentLink = observer(function DocumentLink({
   const sidebarContext = useSidebarContext();
   const user = useCurrentUser();
   const expansion = useSidebarExpansion();
+  const selection = useSidebarSelection();
   const expanded = expansion.isExpanded(node.id);
+  const isSelected = useComputed(
+    () => selection.isSelected(node.id),
+    [selection, node.id]
+  );
 
   const handleDisclosureClick = React.useCallback(
     (ev?: React.MouseEvent<HTMLElement>) => {
@@ -326,6 +345,70 @@ const DocumentLink = observer(function DocumentLink({
       ))
     : undefined;
 
+  const isRowDragging = isDragging || !!isDraggedInBatch;
+
+  const handleSelectMouseDown = React.useCallback(
+    (ev: React.MouseEvent<HTMLElement>) => {
+      if (isEditing || ev.button !== 0 || isInteractiveChild(ev.target)) {
+        return;
+      }
+      if (ev.ctrlKey || ev.metaKey || ev.shiftKey) {
+        ev.preventDefault();
+      }
+    },
+    [isEditing]
+  );
+
+  const handleSelectClick = React.useCallback(
+    (ev: React.MouseEvent<HTMLElement>) => {
+      if (isEditing || ev.button !== 0 || isInteractiveChild(ev.target)) {
+        return;
+      }
+
+      const itemCollectionId =
+        collection?.id ?? document?.collectionId ?? node.collectionId ?? "";
+      const currentItem: SelectedSidebarDocument = {
+        id: node.id,
+        title: document?.title || node.title,
+        collectionId: itemCollectionId,
+        node,
+        depth,
+      };
+
+      if (ev.shiftKey) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const visibleItems = getVisibleSelectionItems?.() ?? [currentItem];
+        selection.selectRange(visibleItems, currentItem, {
+          fallbackAnchorId: documents.active?.id ?? null,
+          additive: ev.ctrlKey || ev.metaKey,
+        });
+        return;
+      }
+
+      if (ev.ctrlKey || ev.metaKey) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        selection.toggle(currentItem);
+        return;
+      }
+
+      selection.setAnchor(node.id, itemCollectionId);
+      selection.clear();
+    },
+    [
+      collection?.id,
+      depth,
+      document?.collectionId,
+      document?.title,
+      documents,
+      getVisibleSelectionItems,
+      isEditing,
+      node,
+      selection,
+    ]
+  );
+
   return (
     <DocumentRow
       documentId={node.id}
@@ -340,17 +423,20 @@ const DocumentLink = observer(function DocumentLink({
       onTitleChange={handleTitleChange}
       editableTitleRef={editableTitleRef}
       onEditingChange={setIsEditing}
-      expanded={expanded && !isDragging}
+      expanded={expanded && !isRowDragging}
       hasChildren={hasChildren}
       onDisclosureClick={handleDisclosureClick}
       onExpand={handleExpand}
       onCollapse={handleCollapse}
       dragRef={drag}
-      isDragging={isDragging}
+      isDragging={isRowDragging}
       isMoving={isMoving}
       parentRef={parentRef}
       dropToReparentRef={dropToReparent}
       isActiveDropTarget={isOverReparent}
+      isSelected={isSelected}
+      onSelectMouseDown={handleSelectMouseDown}
+      onSelectClick={handleSelectClick}
       cursorBefore={cursorBefore}
       cursorAfter={cursorAfter}
       menu={menu}

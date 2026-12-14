@@ -19,13 +19,83 @@ import { useDragRef, useDropRef } from "~/components/DragAndDrop";
 import useCurrentUser from "~/hooks/useCurrentUser";
 import usePolicy from "~/hooks/usePolicy";
 import useStores from "~/hooks/useStores";
-import { AuthorizationError } from "~/utils/errors";
+import type CollectionsStore from "~/stores/CollectionsStore";
+import { useSidebarSelection } from "../components/SidebarSelectionContext";
+import {
+  isNoOpMove,
+  normalizeMovedItems,
+  type MovableDocumentItem,
+} from "../lib/documentMove";
 import { useSidebarLabelAndIcon } from "./useSidebarLabelAndIcon";
 
 export type DragObject = NavigationNode & {
   depth: number;
   collectionId: string;
+  badgeCount?: number;
+  selectedIds?: string[];
+  selectedItems?: MovableDocumentItem[];
 };
+
+function buildCollectionTrees(
+  collections: CollectionsStore,
+  collectionIds: Iterable<string>
+): Map<string, NavigationNode[]> {
+  const trees = new Map<string, NavigationNode[]>();
+  for (const cid of collectionIds) {
+    if (!cid || trees.has(cid)) {
+      continue;
+    }
+    const col = collections.get(cid);
+    if (col?.documents) {
+      trees.set(cid, col.documents);
+    }
+  }
+  return trees;
+}
+
+function getDraggedItems(
+  item: DragObject,
+  collections: CollectionsStore
+): MovableDocumentItem[] {
+  const raw: MovableDocumentItem[] =
+    item.selectedItems && item.selectedItems.length > 0
+      ? item.selectedItems
+      : [
+          {
+            id: item.id,
+            title: item.title,
+            collectionId: item.collectionId,
+            node: item,
+          },
+        ];
+
+  const trees = buildCollectionTrees(
+    collections,
+    raw.map((entry) => entry.collectionId)
+  );
+  return normalizeMovedItems(raw, trees);
+}
+
+function hasPermissionChange(
+  items: MovableDocumentItem[],
+  targetCollection: Collection | undefined,
+  collections: CollectionsStore,
+  isDraftCheck: (id: string) => boolean
+): boolean {
+  if (!targetCollection) {
+    return false;
+  }
+
+  return items.some((entry) => {
+    const prevCollection = collections.get(entry.collectionId);
+    return (
+      !!prevCollection &&
+      prevCollection.id !== targetCollection.id &&
+      prevCollection.permission !== targetCollection.permission &&
+      !isDraftCheck(entry.id)
+    );
+  });
+}
 
 /**
  * Returns functions to start and cancel a timer that calls the callback once
@@ -219,21 +289,58 @@ export function useDragDocument(
   document?: Document,
   isEditing?: boolean
 ) {
+  const { collections } = useStores();
+  const selection = useSidebarSelection();
   const icon = document?.icon || node.icon || node.emoji;
   const color = document?.color || node.color;
   const initial = document?.initial || node.title;
 
   const [isDragging, dragRef] = useDragRef<DragObject>({
     type: "document",
-    item: () =>
-      ({
+    item: () => {
+      let selectedItems: MovableDocumentItem[] | undefined;
+      let selectedIds: string[] | undefined;
+      let badgeCount: number | undefined;
+      let dragTitle = node.title;
+
+      if (selection.isSelected(node.id) && selection.count > 1) {
+        const rawSelected: MovableDocumentItem[] = selection
+          .getSelectedItems()
+          .map((entry) => ({
+            id: entry.id,
+            title: entry.title,
+            collectionId: entry.collectionId,
+            node: entry.node,
+          }));
+        const trees = buildCollectionTrees(
+          collections,
+          rawSelected.map((entry) => entry.collectionId)
+        );
+        const normalized = normalizeMovedItems(rawSelected, trees);
+        if (
+          normalized.length > 1 ||
+          (normalized.length === 1 && normalized[0].id !== node.id)
+        ) {
+          selectedItems = normalized;
+          selectedIds = normalized.map((entry) => entry.id);
+          badgeCount = normalized.length > 1 ? normalized.length : undefined;
+          dragTitle = normalized[0].title;
+        }
+      }
+
+      return {
         ...node,
+        title: dragTitle,
         depth,
         icon: icon ? (
           <Icon initial={initial} value={icon} color={color} />
         ) : undefined,
-        collectionId: document?.collectionId || "",
-      }) as DragObject,
+        collectionId: document?.collectionId || node.collectionId || "",
+        selectedItems,
+        selectedIds,
+        badgeCount,
+      } as DragObject;
+    },
     canDrag: () => !!document?.isActive && !isEditing,
   });
 
@@ -253,6 +360,7 @@ export function useDropToChangeCollection(
 ) {
   const { t } = useTranslation();
   const { documents, collections, dialogs, policies } = useStores();
+  const selection = useSidebarSelection();
   const can = usePolicy(collection);
   const [startHover, cancelHover] = useHoverTimer(expandNode);
 
@@ -263,47 +371,65 @@ export function useDropToChangeCollection(
         return;
       }
 
-      const { id, collectionId } = item;
-      const prevCollection = collections.get(collectionId);
-      const document = documents.get(id);
+      const movedItems = getDraggedItems(item, collections);
+      if (movedItems.length === 0) {
+        return;
+      }
+
+      const trees = buildCollectionTrees(collections, [
+        collection.id,
+        ...movedItems.map((entry) => entry.collectionId),
+      ]);
 
       if (
-        prevCollection &&
-        prevCollection.permission !== collection.permission &&
-        !document?.isDraft
+        isNoOpMove(
+          movedItems,
+          { collectionId: collection.id, parentDocumentId: null, index: 0 },
+          trees
+        )
       ) {
-        dialogs.openModal({
-          title: t("Change permissions?"),
-          content: (
-            <ConfirmMoveDialog item={item} collection={collection} index={0} />
-          ),
-        });
-      } else {
-        try {
-          await documents.move({
-            documentId: id,
-            collectionId: collection.id,
-            index: 0,
-          });
-          expandNode();
-        } catch (err) {
-          if (err instanceof AuthorizationError) {
-            toast.error(
-              t(
-                "You do not have permission to move {{ documentName }} to the {{ collectionName }} collection",
-                {
-                  documentName: item.title,
-                  collectionName: collection.displayName,
-                }
-              )
-            );
-          } else {
-            toast.error(errToString(err));
-          }
-        }
+        return;
       }
+
+      const permChange = hasPermissionChange(
+        movedItems,
+        collection,
+        collections,
+        (id) => !!documents.get(id)?.isDraft
+      );
+
+      const modalTitle = permChange
+        ? t("Move and change permissions?")
+        : movedItems.length > 1
+          ? t("Move {{ count }} documents", { count: movedItems.length })
+          : t("Move document");
+
+      dialogs.openModal({
+        title: modalTitle,
+        content: (
+          <ConfirmMoveDialog
+            items={movedItems}
+            collection={collection}
+            collectionId={collection.id}
+            parentDocumentId={null}
+            index={0}
+            onSuccess={() => {
+              expandNode();
+              selection.clear();
+            }}
+          />
+        ),
+      });
     },
-    canDrop: (item) => can.createDocument && !!policies.abilities(item.id).move,
+    canDrop: (item) => {
+      if (!can.createDocument) {
+        return false;
+      }
+      const draggedIds = item.selectedIds?.length
+        ? item.selectedIds
+        : [item.id];
+      return draggedIds.every((id) => !!policies.abilities(id).move);
+    },
     hover: (_, monitor) => {
       if (
         collection.hasDocuments &&
@@ -343,6 +469,7 @@ export function useDropToReparentDocument(
 ) {
   const { t } = useTranslation();
   const { documents, collections, dialogs, policies } = useStores();
+  const selection = useSidebarSelection();
   const hasChildDocuments = !!node?.children.length;
   const document = node ? documents.get(node.id) : undefined;
 
@@ -355,54 +482,77 @@ export function useDropToReparentDocument(
         return;
       }
 
-      const collectionId =
-        node.collectionId ?? documents.get(node.id)?.collectionId;
+      const targetCollectionId =
+        collection?.id ??
+        node.collectionId ??
+        documents.get(node.id)?.collectionId;
+      if (!targetCollectionId) {
+        return;
+      }
+
       const targetCollection =
-        collection ??
-        (collectionId ? collections.get(collectionId) : undefined);
-      const prevCollection = collections.get(item.collectionId);
+        collection ?? collections.get(targetCollectionId);
+      const movedItems = getDraggedItems(item, collections);
+      if (movedItems.length === 0) {
+        return;
+      }
+
+      const trees = buildCollectionTrees(collections, [
+        targetCollectionId,
+        ...movedItems.map((entry) => entry.collectionId),
+      ]);
 
       if (
-        targetCollection &&
-        prevCollection &&
-        prevCollection.permission !== targetCollection.permission
+        isNoOpMove(
+          movedItems,
+          { collectionId: targetCollectionId, parentDocumentId: node.id },
+          trees
+        )
       ) {
-        dialogs.openModal({
-          title: t("Change permissions?"),
-          content: (
-            <ConfirmMoveDialog
-              item={item}
-              collection={targetCollection}
-              parentDocumentId={node.id}
-            />
-          ),
-        });
-      } else {
-        try {
-          await documents.move({
-            documentId: item.id,
-            parentDocumentId: node.id,
-          });
-          setExpanded();
-        } catch (err) {
-          if (err instanceof AuthorizationError) {
-            toast.error(
-              t(
-                "{{ documentName }} cannot be moved within {{ parentDocumentName }}",
-                {
-                  documentName: item.title,
-                  parentDocumentName: node.title,
-                }
-              )
-            );
-          } else {
-            toast.error(errToString(err));
-          }
-        }
+        return;
       }
+
+      const permChange = hasPermissionChange(
+        movedItems,
+        targetCollection,
+        collections,
+        (id) => !!documents.get(id)?.isDraft
+      );
+
+      const modalTitle = permChange
+        ? t("Move and change permissions?")
+        : movedItems.length > 1
+          ? t("Move {{ count }} documents", { count: movedItems.length })
+          : t("Move document");
+
+      dialogs.openModal({
+        title: modalTitle,
+        content: (
+          <ConfirmMoveDialog
+            items={movedItems}
+            collection={targetCollection}
+            collectionId={targetCollectionId}
+            parentDocumentId={node.id}
+            onSuccess={() => {
+              setExpanded();
+              selection.clear();
+            }}
+          />
+        ),
+      });
     },
     canDrop: (item) => {
-      if (!node || item.id === node.id || !policies.abilities(item.id).move) {
+      if (!node) {
+        return false;
+      }
+
+      const draggedIds = item.selectedIds?.length
+        ? item.selectedIds
+        : [item.id];
+      if (
+        draggedIds.includes(node.id) ||
+        !draggedIds.every((id) => !!policies.abilities(id).move)
+      ) {
         return false;
       }
 
@@ -412,7 +562,7 @@ export function useDropToReparentDocument(
 
       return (
         document.isActive &&
-        !document.pathTo.some((ancestor) => ancestor.id === item.id)
+        !document.pathTo.some((ancestor) => draggedIds.includes(ancestor.id))
       );
     },
     hover: (_item, monitor) => {
@@ -467,33 +617,64 @@ export function useDropToReorderDocument(
 ) {
   const { t } = useTranslation();
   const { documents, collections, dialogs, policies } = useStores();
+  const selection = useSidebarSelection();
 
   const document = documents.get(node.id);
 
   return useDropRef<DragObject, { isOverReorder: boolean }>({
     accept: "document",
     canDrop: (item: DragObject) => {
+      const draggedIds = item.selectedIds?.length
+        ? item.selectedIds
+        : [item.id];
       if (
         (document && !document.isActive) ||
-        !policies.abilities(item.id).move
+        !draggedIds.every((id) => !!policies.abilities(id).move)
       ) {
         return false;
       }
-      if (item.id !== node.id) {
-        return true;
-      }
-      // A document can only be dropped on its own cursor when that moves it to
-      // a different parent, e.g. out of the end of an expanded subtree.
+
       const params = getMoveParams(item);
-      return (
-        !!params &&
-        params.parentDocumentId !== item.id &&
-        (params.parentDocumentId ?? null) !==
-          (document?.parentDocumentId ?? null)
-      );
+      if (!params) {
+        return false;
+      }
+
+      if (params.parentDocumentId) {
+        if (draggedIds.includes(params.parentDocumentId)) {
+          return false;
+        }
+        const targetParent = documents.get(params.parentDocumentId);
+        if (
+          targetParent?.pathTo.some((ancestor) =>
+            draggedIds.includes(ancestor.id)
+          )
+        ) {
+          return false;
+        }
+      }
+
+      if (draggedIds.length === 1 && item.id === node.id) {
+        // A document can only be dropped on its own cursor when that moves it to
+        // a different parent, e.g. out of the end of an expanded subtree.
+        return (
+          params.parentDocumentId !== item.id &&
+          (params.parentDocumentId ?? null) !==
+            (document?.parentDocumentId ?? null)
+        );
+      }
+
+      return true;
     },
     drop: async (item) => {
-      if (!collection?.isManualSort && item.collectionId === collection?.id) {
+      const movedItems = getDraggedItems(item, collections);
+      if (movedItems.length === 0) {
+        return;
+      }
+
+      if (
+        !collection?.isManualSort &&
+        movedItems.every((entry) => entry.collectionId === collection?.id)
+      ) {
         toast.message(
           t(
             "You can’t reorder documents in an alphabetically sorted collection"
@@ -503,41 +684,59 @@ export function useDropToReorderDocument(
       }
 
       const params = getMoveParams(item);
-
-      if (params) {
-        const prevCollection = collections.get(item.collectionId);
-
-        if (
-          collection &&
-          prevCollection &&
-          prevCollection.permission !== collection.permission
-        ) {
-          dialogs.openModal({
-            title: t("Change permissions?"),
-            content: (
-              <ConfirmMoveDialog
-                item={item}
-                collection={collection}
-                {...params}
-              />
-            ),
-          });
-        } else {
-          try {
-            await documents.move(params);
-          } catch (err) {
-            if (err instanceof AuthorizationError) {
-              toast.error(
-                t("{{ documentName }} cannot be moved here", {
-                  documentName: item.title,
-                })
-              );
-            } else {
-              toast.error(errToString(err));
-            }
-          }
-        }
+      if (!params) {
+        return;
       }
+
+      const trees = buildCollectionTrees(collections, [
+        params.collectionId,
+        ...movedItems.map((entry) => entry.collectionId),
+      ]);
+
+      if (
+        isNoOpMove(
+          movedItems,
+          {
+            collectionId: params.collectionId,
+            parentDocumentId: params.parentDocumentId ?? null,
+            index: params.index,
+          },
+          trees
+        )
+      ) {
+        return;
+      }
+
+      const targetCollection =
+        collection ?? collections.get(params.collectionId);
+      const permChange = hasPermissionChange(
+        movedItems,
+        targetCollection,
+        collections,
+        (id) => !!documents.get(id)?.isDraft
+      );
+
+      const modalTitle = permChange
+        ? t("Move and change permissions?")
+        : movedItems.length > 1
+          ? t("Move {{ count }} documents", { count: movedItems.length })
+          : t("Move document");
+
+      dialogs.openModal({
+        title: modalTitle,
+        content: (
+          <ConfirmMoveDialog
+            items={movedItems}
+            collection={targetCollection}
+            collectionId={params.collectionId}
+            parentDocumentId={params.parentDocumentId ?? null}
+            index={params.index}
+            onSuccess={() => {
+              selection.clear();
+            }}
+          />
+        ),
+      });
     },
     // Collected values must stay unchanged while the target is not hovered.
     // Collecting global drag state (e.g. a bare canDrop) re-renders every

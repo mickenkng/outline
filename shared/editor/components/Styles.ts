@@ -2893,7 +2893,7 @@ table .${EditorStyleHelper.table} > .${EditorStyleHelper.tableScrollable} > tabl
   border: 0;
   border-radius: 4px;
   background: ${props.theme.backgroundSecondary};
-  color: inherit;
+  color: ${props.theme.textSecondary};
   cursor: var(--pointer);
   z-index: 1;
 

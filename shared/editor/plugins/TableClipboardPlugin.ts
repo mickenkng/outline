@@ -1,8 +1,10 @@
 import { Plugin, PluginKey } from "prosemirror-state";
+import { isInTable } from "prosemirror-tables";
 import type { EditorView } from "prosemirror-view";
 import type { DefaultTheme } from "styled-components";
 import {
   inlineTableClipboardStyles,
+  normalizePastedTableHTML,
   resolveTableClipboardTheme,
 } from "../lib/tableClipboard";
 
@@ -14,6 +16,11 @@ export const tableClipboardPluginKey = new PluginKey("table-clipboard");
  * applies explicit inline styles (borders, cell/header backgrounds, text
  * colors, padding, column widths, alignment, and inner element styles) so the
  * table keeps its visual formatting when pasted into external applications.
+ *
+ * Also normalizes pasted table HTML to strip redundant header `font-weight`
+ * on ProseMirror round-trips and promote the first row of headerless external
+ * tables (e.g. Word, Excel, Google Sheets) to `<th>` when pasting outside an
+ * existing table.
  *
  * Works in both edit and read-only (view) modes because ProseMirror invokes
  * `handleDOMEvents.copy` regardless of `view.editable`.
@@ -69,6 +76,10 @@ export class TableClipboardPlugin extends Plugin {
           copy: handleCopy,
           cut: handleCut,
         },
+        transformPastedHTML: (html, view) =>
+          normalizePastedTableHTML(html, {
+            promoteHeaderRow: !isInTable(view.state),
+          }),
       },
     });
   }

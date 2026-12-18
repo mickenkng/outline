@@ -696,7 +696,7 @@ function isContainingImage(html: string): boolean {
  * @returns True if the HTML string contains a table.
  */
 function isContainingTable(html: string): boolean {
-  return html?.includes("<table");
+  return /<table[\s>]/i.test(html ?? "");
 }
 
 function sliceSingleNode(slice: Slice) {

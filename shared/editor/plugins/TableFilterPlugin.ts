@@ -11,6 +11,7 @@ import {
   getHiddenTableRows,
   getSortedTableRows,
   getTableHeaders,
+  getTableRowGroups,
   isEqualTableFilters,
   isTableFilterActive,
   isTableFilterable,
@@ -634,15 +635,38 @@ function buildTable(node: Node, pos: number, context: BuildContext) {
     return;
   }
 
+  const { headerRows, bodyGroups } = getTableRowGroups(node);
   const hidden = new Set(getHiddenTableRows(node, filters));
+
+  // If the selection is inside a rowspan-linked group, keep the entire group
+  // visible so hiding part of it cannot break vertical cell spans.
+  const rowPositions: number[] = [];
+  node.forEach((_row, offset) => {
+    rowPositions.push(tableStart + offset);
+  });
+  for (const group of bodyGroups) {
+    let hasSelection = false;
+    for (let row = group.start; row <= group.end; row++) {
+      if (selectionRows.has(rowPositions[row])) {
+        hasSelection = true;
+        break;
+      }
+    }
+    if (hasSelection) {
+      for (let row = group.start; row <= group.end; row++) {
+        hidden.delete(row);
+      }
+    }
+  }
+
   let visibleRows = 0;
 
   node.forEach((row, offset, index) => {
     const rowPos = tableStart + offset;
-    if (index === 0) {
+    if (index < headerRows) {
       return;
     }
-    const isHidden = hidden.has(index) && !selectionRows.has(rowPos);
+    const isHidden = hidden.has(index);
     const attrs: Record<string, string> = {};
     if (sort) {
       attrs["data-row-index"] = String(index);
@@ -671,7 +695,7 @@ function buildTable(node: Node, pos: number, context: BuildContext) {
     isModified:
       localFilters !== undefined && !isEqualTableFilters(localFilters, saved),
     visibleRows,
-    totalRows: map.height - 1,
+    totalRows: map.height - headerRows,
   };
   summaries.set(pos, summary);
 
@@ -872,12 +896,12 @@ function syncSortedTablesInDOM(view: EditorView): void {
     const rows = Array.from(tbody.children).filter(
       (child): child is HTMLTableRowElement => child.tagName === "TR"
     );
-    if (rows.length <= 2) {
+    const { headerRows } = getTableRowGroups(node);
+    const bodyRows = rows.slice(headerRows);
+    if (bodyRows.length <= 1) {
       delete tbody.dataset.sorted;
       return true;
     }
-
-    const bodyRows = rows.slice(1);
 
     if (!sort) {
       if (tbody.dataset.sorted === "true") {
@@ -902,7 +926,9 @@ function syncSortedTablesInDOM(view: EditorView): void {
     const byIndex = new Map<number, HTMLTableRowElement>();
     bodyRows.forEach((tr, i) => {
       const idx =
-        tr.dataset.rowIndex !== undefined ? Number(tr.dataset.rowIndex) : i + 1;
+        tr.dataset.rowIndex !== undefined
+          ? Number(tr.dataset.rowIndex)
+          : i + headerRows;
       tr.dataset.rowIndex = String(idx);
       byIndex.set(idx, tr);
     });

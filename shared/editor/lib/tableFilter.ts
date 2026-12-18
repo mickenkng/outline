@@ -232,35 +232,102 @@ export function isEqualTableFilters(a: TableFilter[], b: TableFilter[]) {
   return serialize(a) === serialize(b);
 }
 
+/** A contiguous range of row indexes linked by `rowspan` (inclusive). */
+export interface TableRowGroup {
+  start: number;
+  end: number;
+}
+
 /**
- * Whether a table can be filtered. The table needs a header row with one cell
- * for each column and at least one other row, and cells that span rows cannot
- * be hidden on their own.
+ * Partition a table's rows into its leading header band and contiguous body
+ * row groups linked by `rowspan`. Keeping rows in the same group together
+ * prevents sorting or filtering from splitting a vertically merged cell.
  *
  * @param table the table node.
- * @returns true if the table can be filtered.
+ * @returns the number of leading header rows and the body row groups.
+ */
+export function getTableRowGroups(table: Node): {
+  headerRows: number;
+  bodyGroups: TableRowGroup[];
+} {
+  const map = TableMap.get(table);
+  if (map.height === 0) {
+    return { headerRows: 0, bodyGroups: [] };
+  }
+
+  // Track the furthest row reached by any cell starting at each row.
+  const maxEnd = Array.from({ length: map.height }, (_, row) => row);
+
+  const seen = new Set<number>();
+  for (let row = 0; row < map.height; row++) {
+    for (let col = 0; col < map.width; col++) {
+      const offset = map.map[row * map.width + col];
+      if (seen.has(offset)) {
+        continue;
+      }
+      seen.add(offset);
+      const cell = table.nodeAt(offset);
+      const rowspan = cell?.attrs.rowspan ?? 1;
+      if (rowspan > 1) {
+        const end = Math.min(map.height - 1, row + rowspan - 1);
+        if (end > maxEnd[row]) {
+          maxEnd[row] = end;
+        }
+      }
+    }
+  }
+
+  const groups: TableRowGroup[] = [];
+  let start = 0;
+  let end = maxEnd[0];
+  for (let row = 1; row < map.height; row++) {
+    if (row <= end) {
+      if (maxEnd[row] > end) {
+        end = maxEnd[row];
+      }
+    } else {
+      groups.push({ start, end });
+      start = row;
+      end = maxEnd[row];
+    }
+  }
+  groups.push({ start, end });
+
+  const headerRows = groups[0].end + 1;
+  return {
+    headerRows,
+    bodyGroups: groups.slice(1),
+  };
+}
+
+/**
+ * Whether a table can be sorted and filtered. The table needs a header row
+ * made of `header_cell` nodes and at least one body row group below the header
+ * band. Merged cells (`colspan` and `rowspan`) are supported by keeping
+ * rowspan-linked rows grouped together.
+ *
+ * @param table the table node.
+ * @returns true if the table can be sorted and filtered.
  */
 export function isTableFilterable(table: Node): boolean {
   if (table.childCount < 2) {
     return false;
   }
 
-  for (let row = 0; row < table.childCount; row++) {
-    const cells = table.child(row);
-    for (let index = 0; index < cells.childCount; index++) {
-      const cell = cells.child(index);
-      if (cell.attrs.rowspan > 1) {
-        return false;
-      }
-      if (
-        row === 0 &&
-        (cell.type.spec.tableRole !== "header_cell" || cell.attrs.colspan > 1)
-      ) {
-        return false;
-      }
+  const firstRow = table.child(0);
+  if (firstRow.childCount === 0) {
+    return false;
+  }
+
+  for (let index = 0; index < firstRow.childCount; index++) {
+    const cell = firstRow.child(index);
+    if (cell.type.spec.tableRole !== "header_cell") {
+      return false;
     }
   }
-  return true;
+
+  const { bodyGroups } = getTableRowGroups(table);
+  return bodyGroups.length > 0;
 }
 
 /**
@@ -336,9 +403,9 @@ export function getHiddenTableRows(
     return [];
   }
 
-  const hidden: number[] = [];
-  for (let row = 1; row < map.height; row++) {
-    const visible = matchers.every(({ column, isColor, matches }) => {
+  const { bodyGroups } = getTableRowGroups(table);
+  const rowMatches = (row: number) =>
+    matchers.every(({ column, isColor, matches }) => {
       const cell = table.nodeAt(map.map[row * map.width + column]);
       if (isColor) {
         return matches(
@@ -349,8 +416,20 @@ export function getHiddenTableRows(
       }
       return matches(cell ? getCellValue(cell) : "");
     });
+
+  const hidden: number[] = [];
+  for (const group of bodyGroups) {
+    let visible = false;
+    for (let row = group.start; row <= group.end; row++) {
+      if (rowMatches(row)) {
+        visible = true;
+        break;
+      }
+    }
     if (!visible) {
-      hidden.push(row);
+      for (let row = group.start; row <= group.end; row++) {
+        hidden.push(row);
+      }
     }
   }
   return hidden;
@@ -370,8 +449,9 @@ export function getTableColumnValues(table: Node, column: number): string[] {
     return [];
   }
 
+  const { headerRows } = getTableRowGroups(table);
   const values = new Map<string, string>();
-  for (let row = 1; row < map.height; row++) {
+  for (let row = headerRows; row < map.height; row++) {
     const cell = table.nodeAt(map.map[row * map.width + column]);
     const value = cell ? getCellValue(cell) : "";
     if (!value) {
@@ -404,10 +484,11 @@ export function getTableColumnColors(table: Node, column: number): string[] {
     return [];
   }
 
+  const { headerRows } = getTableRowGroups(table);
   const colors = new Set<string>();
   let hasEmpty = false;
 
-  for (let row = 1; row < map.height; row++) {
+  for (let row = headerRows; row < map.height; row++) {
     const cell = table.nodeAt(map.map[row * map.width + column]);
     const color = cell ? getCellBackgroundColor(cell) : null;
     if (color) {
@@ -429,8 +510,8 @@ export function getTableColumnColors(table: Node, column: number): string[] {
 }
 
 /**
- * Compute the sorted order of body row indexes (`1..height - 1`) for a table
- * according to an Excel-like sort rule:
+ * Compute the sorted order of body row indexes for a table according to an
+ * Excel-like sort rule, keeping rowspan-linked row groups together:
  * - `Asc` / `Desc`: natural numeric-aware sort with empty cells always last.
  * - `Color`: rows matching `sort.color` are placed on top, preserving relative
  *   order within each group.
@@ -441,19 +522,27 @@ export function getTableColumnColors(table: Node, column: number): string[] {
  */
 export function getSortedTableRows(table: Node, sort: TableSort): number[] {
   const map = TableMap.get(table);
-  const rowIndices = Array.from(
-    { length: Math.max(0, map.height - 1) },
-    (_, i) => i + 1
-  );
+  const { bodyGroups } = getTableRowGroups(table);
 
-  if (sort.column < 0 || sort.column >= map.width || rowIndices.length <= 1) {
-    return rowIndices;
+  const flattenGroups = (groups: TableRowGroup[]) => {
+    const rows: number[] = [];
+    for (const group of groups) {
+      for (let row = group.start; row <= group.end; row++) {
+        rows.push(row);
+      }
+    }
+    return rows;
+  };
+
+  if (sort.column < 0 || sort.column >= map.width || bodyGroups.length <= 1) {
+    return flattenGroups(bodyGroups);
   }
 
-  const entries = rowIndices.map((row) => {
-    const cell = table.nodeAt(map.map[row * map.width + sort.column]);
+  const entries = bodyGroups.map((group) => {
+    const cell = table.nodeAt(map.map[group.start * map.width + sort.column]);
     return {
-      row,
+      group,
+      row: group.start,
       value: cell ? getCellValue(cell) : "",
       color: cell
         ? normalizeCellColor(getCellBackgroundColor(cell))
@@ -471,7 +560,7 @@ export function getSortedTableRows(table: Node, sort: TableSort): number[] {
       }
       return a.row - b.row;
     });
-    return entries.map((entry) => entry.row);
+    return flattenGroups(entries.map((entry) => entry.group));
   }
 
   const direction = sort.direction === TableSortDirection.Asc ? 1 : -1;
@@ -499,7 +588,7 @@ export function getSortedTableRows(table: Node, sort: TableSort): number[] {
     return a.row - b.row;
   });
 
-  return entries.map((entry) => entry.row);
+  return flattenGroups(entries.map((entry) => entry.group));
 }
 
 /**

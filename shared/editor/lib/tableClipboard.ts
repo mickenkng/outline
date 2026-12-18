@@ -122,6 +122,104 @@ export function inlineTableClipboardStyles(
   });
 }
 
+/** Options controlling how pasted table HTML is normalized. */
+export interface NormalizePastedTableOptions {
+  /** Whether to promote the first row of headerless external tables to `<th>`. */
+  promoteHeaderRow: boolean;
+}
+
+/**
+ * Normalizes HTML pasted into Outline:
+ * - For Outline/ProseMirror clipboard HTML (`data-pm-slice`), strips the
+ *   inline `font-weight` added to `<th>` for external apps so `Bold.parseDOM`
+ *   does not wrap header text in `<strong>`.
+ * - For external tables (Word, Excel, Google Sheets, etc.) that contain at
+ *   least two rows and no `<th>` elements at all, promotes the first row's
+ *   `<td>` cells to `<th>` when pasting outside an existing table so header
+ *   sorting and filtering work immediately.
+ *
+ * @param html the raw clipboard HTML string.
+ * @param options normalization flags.
+ * @returns the normalized HTML string, or the original string if unchanged.
+ */
+export function normalizePastedTableHTML(
+  html: string,
+  options: NormalizePastedTableOptions
+): string {
+  if (
+    typeof DOMParser === "undefined" ||
+    (!/<table[\s>]/i.test(html) && !/<th[\s>]/i.test(html))
+  ) {
+    return html;
+  }
+
+  const parsed = new DOMParser().parseFromString(html, "text/html");
+  const { body } = parsed;
+  let changed = false;
+
+  if (html.includes("data-pm-slice")) {
+    body.querySelectorAll("th").forEach((header) => {
+      if (header.style.fontWeight) {
+        header.style.removeProperty("font-weight");
+        if (!header.getAttribute("style")?.trim()) {
+          header.removeAttribute("style");
+        }
+        changed = true;
+      }
+    });
+    return changed ? body.innerHTML : html;
+  }
+
+  if (!options.promoteHeaderRow) {
+    return html;
+  }
+
+  body.querySelectorAll("table").forEach((table) => {
+    const rows = Array.from(table.querySelectorAll("tr")).filter(
+      (row) => row.closest("table") === table
+    );
+    if (rows.length < 2) {
+      return;
+    }
+
+    const hasHeader = Array.from(table.querySelectorAll("th")).some(
+      (cell) => cell.closest("table") === table
+    );
+    if (hasHeader) {
+      return;
+    }
+
+    const firstRowCells = Array.from(rows[0].children).filter(
+      (child): child is HTMLTableCellElement =>
+        child.tagName.toLowerCase() === "td" && child.closest("table") === table
+    );
+    if (firstRowCells.length === 0) {
+      return;
+    }
+
+    for (const td of firstRowCells) {
+      const th = parsed.createElement("th");
+      for (const attr of Array.from(td.attributes)) {
+        th.setAttribute(attr.name, attr.value);
+      }
+      while (td.firstChild) {
+        th.appendChild(td.firstChild);
+      }
+      td.replaceWith(th);
+      changed = true;
+    }
+  });
+
+  if (!changed) {
+    return html;
+  }
+
+  const headStyles = Array.from(parsed.head.querySelectorAll("style"))
+    .map((style) => style.outerHTML)
+    .join("");
+  return headStyles ? `${headStyles}${body.innerHTML}` : body.innerHTML;
+}
+
 function rgbToSixDigitHex(red: number, green: number, blue: number): string {
   const clamp = (value: number) =>
     Math.max(0, Math.min(255, Math.round(value)))

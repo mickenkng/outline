@@ -3,12 +3,15 @@ import { EditorView } from "prosemirror-view";
 import { buildDarkTheme, light } from "../../styles/theme";
 import { doc, p, schema, table, td, th, tr } from "@shared/test/editor";
 import { TableClipboardPlugin } from "../plugins/TableClipboardPlugin";
+import { TableFilterPlugin } from "../plugins/TableFilterPlugin";
 import { getCellAttrs } from "./table";
 import {
   compositeOver,
   inlineTableClipboardStyles,
+  normalizePastedTableHTML,
   resolveTableClipboardTheme,
 } from "./tableClipboard";
+import { isTableFilterable } from "./tableFilter";
 
 const dark = buildDarkTheme({});
 
@@ -291,4 +294,125 @@ describe.runIf(typeof document !== "undefined")("TableClipboardPlugin", () => {
       cleanup();
     }
   });
+
+  it("strips header font-weight on Outline round-trip and promotes headers on external paste", () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const view = new EditorView(host, {
+      state: EditorState.create({
+        doc: doc([p("")]),
+        plugins: [
+          new TableClipboardPlugin(() => light),
+          new TableFilterPlugin(),
+        ],
+      }),
+    });
+
+    try {
+      const dispatchPaste = (html: string, text: string) => {
+        const event = new Event("paste", {
+          cancelable: true,
+        }) as ClipboardEvent;
+        Object.defineProperty(event, "clipboardData", {
+          value: {
+            getData: (fmt: string) =>
+              fmt === "text/html" ? html : fmt === "text/plain" ? text : "",
+            types: ["text/html", "text/plain"],
+          },
+        });
+        view.dom.dispatchEvent(event);
+      };
+
+      // External headerless table (Word/Excel/Google Sheets) with merged cell.
+      dispatchPaste(
+        `<html><head><style>.xl65{background:#f6f8fa;}</style></head><body><table><tbody><tr><td class="xl65">Name</td><td>Value</td></tr><tr><td rowspan="2">A</td><td>1</td></tr><tr><td>2</td></tr></tbody></table></body></html>`,
+        "Name\tValue\nA\t1\n\t2"
+      );
+
+      const pasted = view.state.doc.firstChild!;
+      expect(pasted.type.name).toBe("table");
+      expect(pasted.firstChild!.firstChild!.type.name).toBe("th");
+      expect(isTableFilterable(pasted)).toBe(true);
+      expect(view.dom.querySelectorAll(".table-filter-button").length).toBe(2);
+
+      // Copy back and verify Outline round-trip does not wrap header in <strong>.
+      const { view: srcView, cleanup: srcCleanup } = mountView(true, true);
+      try {
+        const { event: copyEvent, store } = createClipboardEvent("copy");
+        srcView.dom.dispatchEvent(copyEvent);
+        const copiedHtml = store.get("text/html") ?? "";
+
+        view.dispatch(
+          view.state.tr.setSelection(new AllSelection(view.state.doc))
+        );
+        dispatchPaste(copiedHtml, store.get("text/plain") ?? "");
+
+        const roundTripped = view.state.doc.firstChild!;
+        expect(roundTripped.firstChild!.firstChild!.toString()).toBe(
+          'th(paragraph("Name"))'
+        );
+      } finally {
+        srcCleanup();
+      }
+    } finally {
+      view.destroy();
+      host.remove();
+    }
+  });
 });
+
+describe.runIf(typeof document !== "undefined")(
+  "normalizePastedTableHTML",
+  () => {
+    it("promotes row 0 td cells to th for headerless external tables", () => {
+      const html =
+        '<table><tbody><tr><td data-bgcolor="#f6f8fa">A</td><td>B</td></tr><tr><td>1</td><td>2</td></tr></tbody></table>';
+      const result = normalizePastedTableHTML(html, { promoteHeaderRow: true });
+      expect(result).toContain('<th data-bgcolor="#f6f8fa">A</th>');
+      expect(result).toContain("<th>B</th>");
+      expect(result).toContain("<td>1</td>");
+    });
+
+    it("preserves head style tags when promoting external Excel/Word tables", () => {
+      const html =
+        '<html><head><style>.xl1{background:#ff0;}</style></head><body><table><tr><td class="xl1">A</td></tr><tr><td>1</td></tr></table></body></html>';
+      const result = normalizePastedTableHTML(html, { promoteHeaderRow: true });
+      expect(result).toContain("<style>.xl1{background:#ff0;}</style>");
+      expect(result).toContain('<th class="xl1">A</th>');
+    });
+
+    it("does not promote when promoteHeaderRow is false, single-row, or already has th", () => {
+      const twoRows = "<table><tr><td>A</td></tr><tr><td>1</td></tr></table>";
+      expect(
+        normalizePastedTableHTML(twoRows, { promoteHeaderRow: false })
+      ).toBe(twoRows);
+
+      const singleRow = "<table><tr><td>A</td><td>B</td></tr></table>";
+      expect(
+        normalizePastedTableHTML(singleRow, { promoteHeaderRow: true })
+      ).toBe(singleRow);
+
+      const withHeader =
+        "<table><tr><th>A</th></tr><tr><td>1</td></tr></table>";
+      expect(
+        normalizePastedTableHTML(withHeader, { promoteHeaderRow: true })
+      ).toBe(withHeader);
+    });
+
+    it("does not promote headerless ProseMirror slices and strips th font-weight", () => {
+      const pmHeaderless =
+        '<div data-pm-slice="0 0 []"><table><tr><td>A</td></tr><tr><td>1</td></tr></table></div>';
+      expect(
+        normalizePastedTableHTML(pmHeaderless, { promoteHeaderRow: true })
+      ).toBe(pmHeaderless);
+
+      const pmWithHeader =
+        '<div data-pm-slice="0 0 []"><table><tr><th style="font-weight: 600; color: red;">A</th></tr></table></div>';
+      const result = normalizePastedTableHTML(pmWithHeader, {
+        promoteHeaderRow: true,
+      });
+      expect(result).not.toContain("font-weight");
+      expect(result).toContain("color: red");
+    });
+  }
+);

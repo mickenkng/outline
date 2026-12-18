@@ -3,6 +3,8 @@ import {
   getHiddenTableRows,
   getSortedTableRows,
   getTableColumnColors,
+  getTableRowGroups,
+  isTableFilterable,
   NO_CELL_COLOR,
 } from "./tableFilter";
 import { TableFilterOperator, TableSortDirection } from "../types";
@@ -175,5 +177,109 @@ describe("tableFilter sorting and cell color support", () => {
         },
       ])
     ).toEqual([1, 2, 4]);
+  });
+});
+
+describe("tableFilter merged cell support", () => {
+  const cell = (
+    type: "th" | "td",
+    text: string,
+    attrs: { colspan?: number; rowspan?: number } = {}
+  ) =>
+    schema.nodes[type].create(attrs, [
+      text
+        ? schema.nodes.paragraph.create(null, schema.text(text))
+        : schema.nodes.paragraph.create(),
+    ]);
+
+  it("allows filtering and sorting on tables with merged header or body cells", () => {
+    const mergedHeader = schema.nodes.table.create(null, [
+      schema.nodes.tr.create(null, [
+        cell("th", "Group", { colspan: 2 }),
+        cell("th", "Score"),
+      ]),
+      schema.nodes.tr.create(null, [
+        cell("td", "A"),
+        cell("td", "1"),
+        cell("td", "10"),
+      ]),
+    ]);
+    expect(isTableFilterable(mergedHeader)).toBe(true);
+
+    const mergedBody = schema.nodes.table.create(null, [
+      schema.nodes.tr.create(null, [cell("th", "Group"), cell("th", "Item")]),
+      schema.nodes.tr.create(null, [
+        cell("td", "Zebra", { rowspan: 2 }),
+        cell("td", "z1"),
+      ]),
+      schema.nodes.tr.create(null, [cell("td", "z2")]),
+      schema.nodes.tr.create(null, [cell("td", "Alpha"), cell("td", "a1")]),
+    ]);
+    expect(isTableFilterable(mergedBody)).toBe(true);
+    expect(getTableRowGroups(mergedBody)).toEqual({
+      headerRows: 1,
+      bodyGroups: [
+        { start: 1, end: 2 },
+        { start: 3, end: 3 },
+      ],
+    });
+  });
+
+  it("returns false when row 0 spans the entire table or lacks header cells", () => {
+    const noHeader = schema.nodes.table.create(null, [
+      schema.nodes.tr.create(null, [cell("td", "A")]),
+      schema.nodes.tr.create(null, [cell("td", "B")]),
+    ]);
+    expect(isTableFilterable(noHeader)).toBe(false);
+
+    const allHeader = schema.nodes.table.create(null, [
+      schema.nodes.tr.create(null, [
+        cell("th", "A", { rowspan: 2 }),
+        cell("th", "B"),
+      ]),
+      schema.nodes.tr.create(null, [cell("th", "C")]),
+    ]);
+    expect(isTableFilterable(allHeader)).toBe(false);
+  });
+
+  it("keeps rowspan-linked rows together when sorting and filtering", () => {
+    const merged = schema.nodes.table.create(null, [
+      schema.nodes.tr.create(null, [cell("th", "Group"), cell("th", "Item")]),
+      schema.nodes.tr.create(null, [
+        cell("td", "Zebra", { rowspan: 2 }),
+        cell("td", "first"),
+      ]),
+      schema.nodes.tr.create(null, [cell("td", "second")]),
+      schema.nodes.tr.create(null, [cell("td", "Alpha"), cell("td", "solo")]),
+    ]);
+
+    expect(
+      getSortedTableRows(merged, {
+        column: 0,
+        direction: TableSortDirection.Asc,
+      })
+    ).toEqual([3, 1, 2]);
+
+    // Matching the second row of the spanned group keeps both rows visible.
+    expect(
+      getHiddenTableRows(merged, [
+        {
+          column: 1,
+          operator: TableFilterOperator.Is,
+          values: ["second"],
+        },
+      ])
+    ).toEqual([3]);
+
+    // Matching only Alpha hides the entire Zebra group together.
+    expect(
+      getHiddenTableRows(merged, [
+        {
+          column: 0,
+          operator: TableFilterOperator.Is,
+          values: ["Alpha"],
+        },
+      ])
+    ).toEqual([1, 2]);
   });
 });

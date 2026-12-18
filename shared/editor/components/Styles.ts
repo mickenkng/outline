@@ -2399,7 +2399,7 @@ table {
   border-collapse: separate;
   border-radius: ${EditorStyleHelper.blockRadius};
   box-sizing: border-box;
-  border: 1px solid ${props.theme.divider};
+  border: 1px solid ${props.theme.isDark ? mix(0.5, props.theme.slate, props.theme.slateDark) : props.theme.divider};
   border-left: 0;
   border-spacing: 0;
 
@@ -2409,7 +2409,7 @@ table {
 
   tr {
     position: relative;
-    border-bottom: 1px solid ${props.theme.divider};
+    border-bottom: 1px solid ${props.theme.isDark ? mix(0.5, props.theme.slate, props.theme.slateDark) : props.theme.divider};
     border-color: inherit;
   }
 
@@ -2421,8 +2421,8 @@ table {
     padding: 4px 8px;
     text-align: start;
     font-weight: normal;
-    border-left: 1px solid ${props.theme.divider};
-    border-top: 1px solid ${props.theme.divider};
+    border-left: 1px solid ${props.theme.isDark ? mix(0.5, props.theme.slate, props.theme.slateDark) : props.theme.divider};
+    border-top: 1px solid ${props.theme.isDark ? mix(0.5, props.theme.slate, props.theme.slateDark) : props.theme.divider};
 
     // Allow attachment widgets inside table cells to shrink below their
     // filename's intrinsic width so columns can be resized freely.
@@ -2433,13 +2433,33 @@ table {
     }
   }
 
+  ${
+    props.theme.isDark
+      ? css`
+          td {
+            background: ${mix(
+              0.55,
+              props.theme.backgroundSecondary,
+              props.theme.background
+            )};
+          }
+        `
+      : ""
+  }
+
   th {
-    background: ${props.theme.background};
-    background-image: linear-gradient(
-      ${transparentize(0.75, props.theme.divider)},
-      ${transparentize(0.75, props.theme.divider)}
-    );
-    color: ${props.theme.textSecondary};
+    background: ${props.theme.isDark ? props.theme.backgroundTertiary : props.theme.background};
+    ${
+      props.theme.isDark
+        ? ""
+        : css`
+            background-image: linear-gradient(
+              ${transparentize(0.75, props.theme.divider)},
+              ${transparentize(0.75, props.theme.divider)}
+            );
+          `
+    }
+    color: ${props.theme.isDark ? props.theme.text : props.theme.textSecondary};
     font-weight: 500;
   }
 
@@ -3037,7 +3057,7 @@ th:has(> .${EditorStyleHelper.tableFilterButton}.active) {
     // the divider below it (second shadow). Using box-shadow rather than a real
     // border avoids changing the row height when the sticky class toggles, which
     // otherwise causes a flicker loop at the bottom of the table via scroll anchoring.
-    box-shadow: 0 -1px 0 ${props.theme.divider}, 0 1px 0 ${props.theme.divider};
+    box-shadow: 0 -1px 0 ${props.theme.isDark ? mix(0.5, props.theme.slate, props.theme.slateDark) : props.theme.divider}, 0 1px 0 ${props.theme.isDark ? mix(0.5, props.theme.slate, props.theme.slateDark) : props.theme.divider};
     border-radius: 0 !important;
 
     .${EditorStyleHelper.tableGripColumn},

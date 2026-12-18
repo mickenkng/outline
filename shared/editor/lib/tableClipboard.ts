@@ -1,4 +1,4 @@
-import { parseToRgb, readableColor, transparentize } from "polished";
+import { mix, parseToRgb, readableColor, transparentize } from "polished";
 import type { DefaultTheme } from "styled-components";
 import { light } from "../../styles/theme";
 import { validateColorHex } from "../../utils/color";
@@ -71,12 +71,30 @@ export function resolveTableClipboardTheme(
   const rawCodeBorder = active.codeBorder ?? light.codeBorder;
   const rawCodeKeyword = active.codeKeyword ?? light.codeKeyword;
 
-  const background = compositeOver(rawBackground, WHITE);
-  const border = compositeOver(rawDivider, background);
+  const pageBackground = compositeOver(rawBackground, WHITE);
+  const isDark = !!active.isDark;
+  const rawTableBackground = isDark
+    ? mix(
+        0.55,
+        active.backgroundSecondary ?? light.backgroundSecondary,
+        rawBackground
+      )
+    : rawBackground;
+  const rawBorder = isDark
+    ? mix(0.5, active.slate ?? light.slate, active.slateDark ?? light.slateDark)
+    : rawDivider;
 
-  // Matches `Styles.ts`: `th` overlays `transparentize(0.75, theme.divider)` on `theme.background`.
-  const headerOverlay = safeTransparentize(0.75, rawDivider);
-  const headerBackground = compositeOver(headerOverlay, background);
+  const background = compositeOver(rawTableBackground, pageBackground);
+  const border = compositeOver(rawBorder, background);
+
+  // Matches `Styles.ts`: dark mode uses `backgroundTertiary` for `th`; light
+  // mode overlays `transparentize(0.75, theme.divider)` on `theme.background`.
+  const headerBackground = isDark
+    ? compositeOver(
+        active.backgroundTertiary ?? light.backgroundTertiary,
+        pageBackground
+      )
+    : compositeOver(safeTransparentize(0.75, rawDivider), background);
 
   return {
     background,
@@ -84,7 +102,10 @@ export function resolveTableClipboardTheme(
     textSecondary: compositeOver(rawTextSecondary, background),
     border,
     headerBackground,
-    headerText: compositeOver(rawTextSecondary, headerBackground),
+    headerText: compositeOver(
+      isDark ? rawText : rawTextSecondary,
+      headerBackground
+    ),
     link: compositeOver(rawLink, background),
     codeBackground: compositeOver(rawCodeBackground, background),
     codeBorder: compositeOver(rawCodeBorder, background),

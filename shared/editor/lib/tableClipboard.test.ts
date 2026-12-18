@@ -43,9 +43,9 @@ describe("resolveTableClipboardTheme", () => {
     expect(lightTheme.text).toBe("#111319");
 
     const darkTheme = resolveTableClipboardTheme(dark);
-    expect(darkTheme.background).toBe("#111319");
-    expect(darkTheme.border).toMatch(/^#[0-9a-f]{6}$/);
-    expect(darkTheme.headerBackground).toMatch(/^#[0-9a-f]{6}$/);
+    expect(darkTheme.background).toBe("#181b24");
+    expect(darkTheme.border).toBe("#4f5d70");
+    expect(darkTheme.headerBackground).toBe("#2a2f3e");
     expect(darkTheme.text).toBe("#e6e6e6");
   });
 });

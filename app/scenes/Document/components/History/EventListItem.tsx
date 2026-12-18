@@ -13,6 +13,7 @@ import { useTranslation } from "react-i18next";
 import styled, { css } from "styled-components";
 import { s } from "@shared/styles";
 import Text from "@shared/components/Text";
+import { parseMoveEventData } from "@shared/utils/documentMove";
 import type Document from "~/models/Document";
 import type Event from "~/models/Event";
 import Time from "~/components/Time";
@@ -76,10 +77,45 @@ const EventListItem = ({ item }: Props) => {
       meta = t("{{userName}} unpublished", opts);
       break;
 
-    case "documents.move":
+    case "documents.move": {
       icon = <MoveIcon />;
-      meta = t("{{userName}} moved", opts);
+      const { sourcePath, destinationPath, fromIndex, toIndex } =
+        parseMoveEventData(item.data);
+
+      if (sourcePath && destinationPath && sourcePath !== destinationPath) {
+        meta = t(
+          "{{userName}} moved from {{sourcePath}} to {{destinationPath}}",
+          {
+            ...opts,
+            sourcePath,
+            destinationPath,
+          }
+        );
+      } else if (
+        destinationPath &&
+        fromIndex !== undefined &&
+        toIndex !== undefined &&
+        fromIndex !== toIndex
+      ) {
+        meta = t(
+          "{{userName}} moved within {{destinationPath}} (position {{from}} → {{to}})",
+          {
+            ...opts,
+            destinationPath,
+            from: fromIndex + 1,
+            to: toIndex + 1,
+          }
+        );
+      } else if (destinationPath) {
+        meta = t("{{userName}} moved to {{destinationPath}}", {
+          ...opts,
+          destinationPath,
+        });
+      } else {
+        meta = t("{{userName}} moved", opts);
+      }
       break;
+    }
 
     default:
       Logger.warn("Unhandled item", { item });
@@ -94,11 +130,11 @@ const EventListItem = ({ item }: Props) => {
       <IconWrapper size="xsmall" type="secondary">
         {icon}
       </IconWrapper>
-      <Text size="xsmall" type="secondary">
+      <EventText size="xsmall" type="secondary">
         {meta}
         {authTypeSuffix(item.authType, t)} &middot;{" "}
         <Time dateTime={item.createdAt} relative shorten addSuffix />
-      </Text>
+      </EventText>
     </EventItem>
   );
 };
@@ -150,6 +186,12 @@ export const lineStyle = css`
 const IconWrapper = styled(Text)`
   height: 24px;
   min-width: 24px;
+`;
+
+const EventText = styled(Text)`
+  white-space: normal;
+  word-break: break-word;
+  line-height: 1.4;
 `;
 
 export const EventItem = styled.li`

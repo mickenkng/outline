@@ -30,6 +30,11 @@ const PaginatedEventList = React.memo<Props>(function PaginatedEventList({
 }: Props) {
   const isDuplicate = React.useCallback((item: Item, previousItem: Item) => {
     if (item instanceof Event && previousItem instanceof Event) {
+      // Every document move has its own source/destination and must stay visible.
+      if (item.name === "documents.move") {
+        return false;
+      }
+
       return (
         Math.abs(
           differenceInMinutes(

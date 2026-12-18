@@ -571,12 +571,14 @@ export default class DocumentsStore extends Store<Document> {
     collectionId,
     parentDocumentId,
     index,
+    undoEventId,
   }: {
     documentId: string;
     collectionId?: string | null;
     parentDocumentId?: string | null;
     index?: number | null;
-  }) => {
+    undoEventId?: string;
+  }): Promise<string | undefined> => {
     this.movingDocumentId = documentId;
 
     try {
@@ -585,10 +587,15 @@ export default class DocumentsStore extends Store<Document> {
         collectionId,
         parentDocumentId,
         index,
+        ...(undoEventId ? { undoEventId } : {}),
       });
       invariant(res?.data, "Data not available");
       res.data.documents.forEach(this.add);
       this.addPolicies(res.policies);
+
+      if (undoEventId) {
+        this.rootStore.events.remove(undoEventId);
+      }
 
       // The websocket "documents.move" event is only broadcast to the
       // collection channel, so users with document-only access never receive
@@ -599,6 +606,10 @@ export default class DocumentsStore extends Store<Document> {
       if (membership) {
         await membership.fetchDocuments({ force: true });
       }
+
+      return typeof res.data.eventId === "string"
+        ? res.data.eventId
+        : undefined;
     } finally {
       this.movingDocumentId = undefined;
     }

@@ -5872,6 +5872,99 @@ describe("#documents.move", () => {
     expect(res.status).toEqual(200);
     expect(childA).toBeTruthy();
   });
+
+  it("should record source/destination paths, log consecutive reorders, and remove reverted move on undoEventId", async () => {
+    const user = await buildUser();
+    const sourceCollection = await buildCollection({
+      name: "Engineering",
+      teamId: user.teamId,
+      userId: user.id,
+    });
+    const destCollection = await buildCollection({
+      name: "Product",
+      teamId: user.teamId,
+      userId: user.id,
+    });
+    const docA = await buildDocument({
+      title: "Doc A",
+      teamId: user.teamId,
+      userId: user.id,
+      collectionId: sourceCollection.id,
+    });
+    const docB = await buildDocument({
+      title: "Doc B",
+      teamId: user.teamId,
+      userId: user.id,
+      collectionId: sourceCollection.id,
+    });
+
+    // Reorder twice within the same parent: both moves must be recorded.
+    const reorder1 = await server.post("/api/documents.move", user, {
+      body: {
+        id: docB.id,
+        collectionId: sourceCollection.id,
+        index: 0,
+      },
+    });
+    expect(reorder1.status).toEqual(200);
+    const reorder1Body = await reorder1.json();
+    expect(reorder1Body.data.eventId).toBeTruthy();
+
+    const reorder2 = await server.post("/api/documents.move", user, {
+      body: {
+        id: docB.id,
+        collectionId: sourceCollection.id,
+        index: 2,
+      },
+    });
+    expect(reorder2.status).toEqual(200);
+    const reorder2Body = await reorder2.json();
+    expect(reorder2Body.data.eventId).toBeTruthy();
+
+    // Move across collections and verify sourcePath / destinationPath.
+    const moveRes = await server.post("/api/documents.move", user, {
+      body: {
+        id: docA.id,
+        collectionId: destCollection.id,
+      },
+    });
+    expect(moveRes.status).toEqual(200);
+    const moveBody = await moveRes.json();
+    const moveEventId = moveBody.data.eventId as string;
+    expect(moveEventId).toBeTruthy();
+
+    const persistedMove = await Event.findByPk(moveEventId);
+    expect(persistedMove?.data).toMatchObject({
+      sourcePath: "Engineering",
+      destinationPath: "Product",
+    });
+
+    // Undo the move: document moves back and the move event is removed.
+    const undoRes = await server.post("/api/documents.move", user, {
+      body: {
+        id: docA.id,
+        collectionId: sourceCollection.id,
+        undoEventId: moveEventId,
+      },
+    });
+    expect(undoRes.status).toEqual(200);
+
+    const remainingDocAMoves = await Event.findAll({
+      where: {
+        documentId: docA.id,
+        name: "documents.move",
+      },
+    });
+    expect(remainingDocAMoves).toHaveLength(0);
+
+    const docBMoves = await Event.findAll({
+      where: {
+        documentId: docB.id,
+        name: "documents.move",
+      },
+    });
+    expect(docBMoves).toHaveLength(2);
+  });
 });
 
 describe("#documents.restore", () => {

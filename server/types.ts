@@ -249,6 +249,10 @@ export type DocumentMovedEvent = BaseEvent<Document> & {
   data: {
     collectionIds: string[];
     documentIds: string[];
+    sourcePath?: string;
+    destinationPath?: string;
+    fromIndex?: number;
+    toIndex?: number;
   };
 };
 

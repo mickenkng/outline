@@ -514,6 +514,9 @@ export const DocumentsMoveSchema = BaseSchema.extend({
 
     /** Helps evaluate the new index in collection structure upon move */
     index: z.number().gte(0).optional(),
+
+    /** Event ID of a recent move being undone, removing it from history */
+    undoEventId: z.uuid().optional(),
   }),
 }).refine((req) => !(req.body.parentDocumentId === req.body.id), {
   message: "infinite loop detected, cannot nest a document inside itself",

@@ -1552,7 +1552,7 @@ router.post(
   transaction(),
   async (ctx: Context<T.DocumentsMoveReq>) => {
     const { transaction } = ctx;
-    const { id, parentDocumentId, index } = ctx.input.body;
+    const { id, parentDocumentId, index, undoEventId } = ctx.input.body;
     let collectionId = ctx.input.body.collectionId;
     const { user } = ctx.auth;
     const document = await Document.findByPk(id, {
@@ -1582,11 +1582,12 @@ router.post(
       throw InvalidRequestError("collectionId is required to move a document");
     }
 
-    const { documents, collectionChanged } = await documentMover(ctx, {
+    const { documents, collectionChanged, eventId } = await documentMover(ctx, {
       document,
       collectionId: collectionId ?? null,
       parentDocumentId,
       index,
+      undoEventId,
     });
 
     ctx.body = {
@@ -1594,6 +1595,7 @@ router.post(
         documents: await presentDocuments(ctx, documents),
         // Included for backwards compatibility
         collections: [],
+        eventId,
       },
       policies: collectionChanged ? presentPolicies(user, documents) : [],
     };

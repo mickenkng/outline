@@ -1,14 +1,22 @@
 import { Op, Transaction } from "sequelize";
 import { DocumentPermission } from "@shared/types";
+import {
+  buildMoveLocationPath,
+  findDocumentIndexInStructure,
+} from "@shared/utils/documentMove";
+import { toError } from "@shared/utils/error";
 import { toHookContext } from "@server/context";
+import Logger from "@server/logging/Logger";
 import { traceFunction } from "@server/logging/tracing";
 import {
   Document,
   Collection,
+  Event,
   GroupMembership,
   Pin,
   UserMembership,
 } from "@server/models";
+import { afterCommit } from "@server/storage/transaction";
 import type { Context } from "@server/types";
 
 type Props = {
@@ -20,12 +28,15 @@ type Props = {
   parentDocumentId?: string | null;
   /** Position of moved document within document structure */
   index?: number;
+  /** Event ID of a recent move being undone */
+  undoEventId?: string;
 };
 
 type Result = {
   collections: Collection[];
   documents: Document[];
   collectionChanged: boolean;
+  eventId?: string;
 };
 
 async function documentMover(
@@ -36,6 +47,7 @@ async function documentMover(
     parentDocumentId = null,
     // convert undefined to null so parentId comparison treats them as equal
     index,
+    undoEventId,
   }: Props
 ): Promise<Result> {
   const { user } = ctx.auth;
@@ -54,13 +66,13 @@ async function documentMover(
   const [previousParent, destinationParent] = await Promise.all([
     parentChanged && previousParentDocumentId
       ? Document.unscoped().findByPk(previousParentDocumentId, {
-          attributes: ["id", "inheritCollectionPermissions"],
+          attributes: ["id", "title", "inheritCollectionPermissions"],
           transaction,
         })
       : null,
     parentDocumentId
       ? Document.unscoped().findByPk(parentDocumentId, {
-          attributes: ["id", "inheritCollectionPermissions"],
+          attributes: ["id", "title", "inheritCollectionPermissions"],
           transaction,
         })
       : null,
@@ -71,12 +83,14 @@ async function documentMover(
     !!destinationParent && !destinationParent.inheritCollectionPermissions;
 
   // Load the current and the next collection upfront and lock them
-  const collection = await Collection.findByPk(document.collectionId!, {
-    includeDocumentStructure: true,
-    transaction,
-    lock: Transaction.LOCK.NO_KEY_UPDATE,
-    paranoid: false,
-  });
+  const collection = document.collectionId
+    ? await Collection.findByPk(document.collectionId, {
+        includeDocumentStructure: true,
+        transaction,
+        lock: Transaction.LOCK.NO_KEY_UPDATE,
+        paranoid: false,
+      })
+    : null;
 
   let newCollection = collection;
   if (collectionChanged && collectionId) {
@@ -88,6 +102,22 @@ async function documentMover(
   } else if (!collectionId) {
     newCollection = null;
   }
+
+  const sourcePath = buildMoveLocationPath({
+    collectionName: collection?.name,
+    structure: collection?.documentStructure,
+    parentDocumentId: previousParentDocumentId,
+    fallbackParentTitle:
+      previousParent?.title ??
+      (!parentChanged ? destinationParent?.title : null),
+  });
+  const fromIndexBeforeMove = document.publishedAt
+    ? findDocumentIndexInStructure(
+        collection?.documentStructure,
+        document.id,
+        previousParentDocumentId
+      )
+    : undefined;
 
   if (document.publishedAt) {
     // Remove the document from the current collection
@@ -405,13 +435,80 @@ async function documentMover(
 
   result.documents.push(document);
 
-  await document.saveWithCtx(ctx, undefined, {
-    name: "move",
-    data: {
-      collectionIds: result.collections.map((c) => c.id),
-      documentIds: result.documents.map((d) => d.id),
-    },
+  const destinationPath = buildMoveLocationPath({
+    collectionName: newCollection?.name,
+    structure: newCollection?.documentStructure,
+    parentDocumentId,
+    fallbackParentTitle: destinationParent?.title,
   });
+  const toIndexAfterMove = document.publishedAt
+    ? findDocumentIndexInStructure(
+        newCollection?.documentStructure,
+        document.id,
+        parentDocumentId
+      )
+    : undefined;
+
+  await document.save({ transaction });
+
+  const eventData = {
+    collectionIds: result.collections.map((c) => c.id),
+    documentIds: result.documents.map((d) => d.id),
+    ...(sourcePath ? { sourcePath } : {}),
+    ...(destinationPath ? { destinationPath } : {}),
+    ...(fromIndexBeforeMove !== undefined
+      ? { fromIndex: fromIndexBeforeMove }
+      : {}),
+    ...(toIndexAfterMove !== undefined ? { toIndex: toIndexAfterMove } : {}),
+  };
+
+  if (undoEventId) {
+    // Only skip persisting the undo move when the caller actually owns and
+    // removes the matching move event for this document.
+    const deletedCount = await Event.destroy({
+      where: {
+        id: undoEventId,
+        name: "documents.move",
+        documentId: document.id,
+        actorId: user.id,
+        teamId: user.teamId,
+      },
+      transaction,
+    });
+
+    if (deletedCount > 0) {
+      await afterCommit(transaction, async () => {
+        try {
+          await Event.schedule({
+            name: "documents.move",
+            modelId: document.id,
+            documentId: document.id,
+            collectionId: document.collectionId,
+            teamId: document.teamId,
+            actorId: user.id,
+            authType: ctx.auth.type,
+            ip: ctx.request?.ip,
+            data: eventData,
+          });
+        } catch (err) {
+          Logger.error("Failed to schedule undo move event", toError(err), {
+            documentId: document.id,
+          });
+        }
+      });
+
+      return result;
+    }
+  }
+
+  const moveEvent = await Event.createFromContext(ctx, {
+    name: "documents.move",
+    modelId: document.id,
+    documentId: document.id,
+    collectionId: document.collectionId,
+    data: eventData,
+  });
+  result.eventId = moveEvent.id;
 
   // we need to send all updated models back to the client
   return result;

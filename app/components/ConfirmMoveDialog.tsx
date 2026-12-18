@@ -197,17 +197,20 @@ function ConfirmMoveDialog({
         fallbackParentIds
       );
 
-      const completed: PlannedMoveEntry[] = [];
+      const completed: Array<{
+        entry: PlannedMoveEntry;
+        eventId?: string;
+      }> = [];
 
       try {
         for (const entry of plan) {
-          await documents.move({
+          const eventId = await documents.move({
             documentId: entry.forward.documentId,
             collectionId: entry.forward.collectionId,
             parentDocumentId: entry.forward.parentDocumentId,
             index: entry.forward.index,
           });
-          completed.push(entry);
+          completed.push({ entry, eventId });
         }
 
         await Promise.all(
@@ -251,7 +254,7 @@ function ConfirmMoveDialog({
 
       if (completed.length > 0) {
         const movedCount = completed.length;
-        const singleTitle = completed[0].forward.title || t("Untitled");
+        const singleTitle = completed[0].entry.forward.title || t("Untitled");
         const collectionIdsToRefresh = Array.from(affectedCollectionIds);
 
         undo.register({
@@ -273,12 +276,14 @@ function ConfirmMoveDialog({
                 }),
           undo: async () => {
             for (let i = completed.length - 1; i >= 0; i -= 1) {
-              const undoStep = completed[i].undo;
+              const { entry, eventId } = completed[i];
+              const undoStep = entry.undo;
               await documents.move({
                 documentId: undoStep.documentId,
                 collectionId: undoStep.collectionId,
                 parentDocumentId: undoStep.parentDocumentId,
                 index: undoStep.index,
+                undoEventId: eventId,
               });
             }
             await Promise.all(

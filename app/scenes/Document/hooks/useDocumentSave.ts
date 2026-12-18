@@ -5,6 +5,7 @@ import { AllSelection, TextSelection } from "prosemirror-state";
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { useHistory } from "react-router-dom";
 import { toast } from "sonner";
+import type { ProsemirrorData } from "@shared/types";
 import { errToString } from "@shared/utils/error";
 import { ProsemirrorHelper } from "@shared/utils/ProsemirrorHelper";
 import { TextHelper } from "@shared/utils/TextHelper";
@@ -82,6 +83,41 @@ export function shouldAutoDeleteDraftOnUnmount({
 }
 
 /**
+ * Strips `undefined`-valued keys from a ProseMirror JSON object so it matches
+ * the canonical representation returned by the API.
+ *
+ * @param data the raw `Node.toJSON()` output.
+ * @returns the normalized ProseMirror JSON data.
+ */
+function normalizeProsemirrorData(
+  data: Record<string, unknown>
+): ProsemirrorData {
+  return JSON.parse(JSON.stringify(data)) as ProsemirrorData;
+}
+
+/**
+ * Whether saving a document can be skipped because it already exists, is not
+ * being published, and neither its editor content nor its persisted metadata
+ * fields have changed.
+ *
+ * @param options the save flags and dirty checks.
+ * @returns true if the API save can be skipped.
+ */
+export function shouldSkipDocumentSave({
+  publish,
+  isNew,
+  hasContentChanges,
+  hasMetadataChanges,
+}: {
+  publish?: boolean;
+  isNew: boolean;
+  hasContentChanges: boolean;
+  hasMetadataChanges: boolean;
+}): boolean {
+  return !publish && !isNew && !hasContentChanges && !hasMetadataChanges;
+}
+
+/**
  * Hook that encapsulates save, autosave, dirty-tracking, and template
  * insertion logic for the document editor scene.
  *
@@ -113,7 +149,8 @@ export function useDocumentSave({
 
   const updateIsDirty = useCallback(() => {
     const doc = editorRef.current?.view.state.doc;
-    const dirty = !isEqual(doc?.toJSON(), document.data);
+    const nextData = doc ? normalizeProsemirrorData(doc.toJSON()) : undefined;
+    const dirty = !isEqual(nextData, document.data);
     setIsEditorDirty(dirty);
     isEditorDirtyRef.current = dirty;
     const empty = (!doc || ProsemirrorHelper.isEmpty(doc)) && !titleRef.current;
@@ -149,17 +186,35 @@ export function useDocumentSave({
         return;
       }
 
-      document.data = doc.toJSON();
-      document.tasks = ProsemirrorHelper.getTasksSummary(doc);
+      const nextData = normalizeProsemirrorData(doc.toJSON());
+      const hasContentChanges = !isEqual(nextData, document.data);
+      const hasMetadataChanges = document.isDirty();
 
-      // prevent autosave if nothing has changed
+      // Skip saving when nothing has changed so exiting separate edit mode or
+      // pressing save does not create a spurious edit/revision.
       if (
-        options.autosave &&
-        !isEditorDirtyRef.current &&
-        !document.isDirty()
+        shouldSkipDocumentSave({
+          publish: options.publish,
+          isNew: document.isNew,
+          hasContentChanges,
+          hasMetadataChanges,
+        })
       ) {
+        isEditorDirtyRef.current = false;
+        setIsEditorDirty(false);
+
+        if (options.done) {
+          history.push({
+            pathname: document.path,
+            state: { sidebarContext },
+          });
+          ui.setActiveDocument(document);
+        }
         return;
       }
+
+      document.data = nextData;
+      document.tasks = ProsemirrorHelper.getTasksSummary(doc);
 
       setIsSaving(true);
       setIsPublishing(!!options.publish);

@@ -1,4 +1,7 @@
-import { shouldAutoDeleteDraftOnUnmount } from "./useDocumentSave";
+import {
+  shouldAutoDeleteDraftOnUnmount,
+  shouldSkipDocumentSave,
+} from "./useDocumentSave";
 
 describe("shouldAutoDeleteDraftOnUnmount", () => {
   const baseOptions = {
@@ -27,5 +30,56 @@ describe("shouldAutoDeleteDraftOnUnmount", () => {
         isEditorEmpty: true,
       })
     ).toBe(true);
+  });
+});
+
+describe("shouldSkipDocumentSave", () => {
+  it("skips saving an existing document when nothing changed", () => {
+    expect(
+      shouldSkipDocumentSave({
+        publish: false,
+        isNew: false,
+        hasContentChanges: false,
+        hasMetadataChanges: false,
+      })
+    ).toBe(true);
+  });
+
+  it("does not skip when publishing or creating a new document", () => {
+    expect(
+      shouldSkipDocumentSave({
+        publish: true,
+        isNew: false,
+        hasContentChanges: false,
+        hasMetadataChanges: false,
+      })
+    ).toBe(false);
+
+    expect(
+      shouldSkipDocumentSave({
+        publish: false,
+        isNew: true,
+        hasContentChanges: false,
+        hasMetadataChanges: false,
+      })
+    ).toBe(false);
+  });
+
+  it("does not skip when content or metadata changed", () => {
+    expect(
+      shouldSkipDocumentSave({
+        isNew: false,
+        hasContentChanges: true,
+        hasMetadataChanges: false,
+      })
+    ).toBe(false);
+
+    expect(
+      shouldSkipDocumentSave({
+        isNew: false,
+        hasContentChanges: false,
+        hasMetadataChanges: true,
+      })
+    ).toBe(false);
   });
 });

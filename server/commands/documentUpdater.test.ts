@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import { yDocToProsemirrorJSON } from "y-prosemirror";
 import {
+  HeadingPrefixStyle,
   TextEditMode,
   MentionType,
   type ProsemirrorData,
@@ -2489,5 +2490,36 @@ describe("documentUpdater", () => {
       rejectOnEmpty: true,
     });
     expect(reloaded.text).toEqual(document.text);
+  });
+
+  it("should not increment revision or update lastModifiedBy when only editorVersion or identical preferences are sent", async () => {
+    const author = await buildUser();
+    const viewer = await buildUser({ teamId: author.teamId });
+    const document = await buildDocument({
+      userId: author.id,
+      teamId: author.teamId,
+      title: "Unchanged doc",
+      editorVersion: "1.0.0",
+      preferences: { headingPrefix: HeadingPrefixStyle.Numeric },
+    });
+    const initialRevision = document.revisionCount;
+    const initialUpdatedAt = document.updatedAt.getTime();
+
+    await withContext(viewer, (ctx) =>
+      documentUpdater(ctx, {
+        document,
+        title: "Unchanged doc",
+        editorVersion: "2.0.0",
+        preferences: { headingPrefix: HeadingPrefixStyle.Numeric },
+      })
+    );
+
+    const reloaded = await Document.findByPk(document.id, {
+      rejectOnEmpty: true,
+    });
+    expect(reloaded.revisionCount).toBe(initialRevision);
+    expect(reloaded.updatedAt.getTime()).toBe(initialUpdatedAt);
+    expect(reloaded.lastModifiedById).toBe(author.id);
+    expect(reloaded.editorVersion).toBe("1.0.0");
   });
 });

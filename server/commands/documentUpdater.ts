@@ -1,4 +1,4 @@
-import { difference } from "es-toolkit";
+import { difference, isEqual } from "es-toolkit";
 import {
   DocumentPermission,
   type DocumentPreferences,
@@ -124,17 +124,19 @@ export default async function documentUpdater(
     title: title?.trim(),
     icon,
     color,
-    editorVersion: editorVersion || undefined,
     templateId: templateId || undefined,
     fullWidth,
     insightsEnabled,
     inheritCollectionPermissions,
   });
   if (preferences) {
-    document.preferences = {
+    const nextPreferences = {
       ...document.preferences,
       ...preferences,
     };
+    if (!isEqual(document.preferences ?? {}, nextPreferences)) {
+      document.preferences = nextPreferences;
+    }
   }
   if (text !== undefined) {
     document = DocumentHelper.applyMarkdownToDocument(
@@ -195,6 +197,12 @@ export default async function documentUpdater(
 
   const changed = document.changed();
   const { collection } = document;
+
+  // Record editorVersion only alongside an actual change or publish so a
+  // no-op save from a newer client does not bump updatedAt or revisionCount.
+  if (editorVersion && (publish || changed)) {
+    document.editorVersion = editorVersion;
+  }
 
   if (publish && cId) {
     if (!document.collectionId) {

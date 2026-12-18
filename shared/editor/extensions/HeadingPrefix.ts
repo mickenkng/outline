@@ -9,6 +9,10 @@ import { formatCounter } from "../../utils/counters";
 import { changedDescendants } from "../lib/changedDescendants";
 import Extension from "../lib/Extension";
 import { isRemoteTransaction } from "../lib/multiplayer";
+import {
+  inlineTableClipboardStyles,
+  resolveTableClipboardTheme,
+} from "../lib/tableClipboard";
 import { EditorStyleHelper } from "../styles/EditorStyleHelper";
 
 /**
@@ -376,6 +380,13 @@ export default class HeadingPrefix extends Extension<HeadingPrefixOptions> {
     const text =
       view.someProp("clipboardTextSerializer", (f) => f(injected, view)) ||
       injected.content.textBetween(0, injected.content.size, "\n\n");
+
+    if (dom.querySelector("table")) {
+      inlineTableClipboardStyles(
+        dom,
+        resolveTableClipboardTheme(this.editor?.props?.theme)
+      );
+    }
 
     event.preventDefault();
     event.clipboardData.clearData();

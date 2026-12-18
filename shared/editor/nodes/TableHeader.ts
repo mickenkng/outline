@@ -261,6 +261,8 @@ export default class TableHeader extends Node {
   }
 
   get plugins() {
+    const isEditable = () => !!this.editor?.view?.editable;
+
     function buildAddColumnDecoration(
       pos: number,
       index: number,
@@ -311,7 +313,7 @@ export default class TableHeader extends Node {
     });
 
     const createColumnDecorations = (state: EditorState) => {
-      if (!this.editor.view?.editable) {
+      if (!isEditable()) {
         return DecorationSet.empty;
       }
 
@@ -502,7 +504,7 @@ export default class TableHeader extends Node {
         props: {
           handleDOMEvents: {
             mousedown: (view: EditorView, event: MouseEvent) => {
-              if (!(event.target instanceof HTMLElement)) {
+              if (!view.editable || !(event.target instanceof HTMLElement)) {
                 return false;
               }
 
@@ -544,7 +546,14 @@ export default class TableHeader extends Node {
             },
           },
           decorations(state) {
-            return this.getState(state);
+            if (!isEditable()) {
+              return DecorationSet.empty;
+            }
+            const cached = this.getState(state);
+            if (cached === DecorationSet.empty && isInTable(state)) {
+              return createColumnDecorations(state);
+            }
+            return cached;
           },
         },
       }),

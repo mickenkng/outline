@@ -270,8 +270,8 @@ export default class TableRow extends Node {
       new Plugin({
         props: {
           decorations: (state) => {
-            if (!this.editor.view?.editable) {
-              return;
+            if (!this.editor?.view?.editable) {
+              return DecorationSet.empty;
             }
 
             // Hide add row buttons when dragging rows or columns
@@ -365,7 +365,7 @@ export default class TableRow extends Node {
           },
           handleDOMEvents: {
             mousedown: (view, event) => {
-              if (!(event.target instanceof HTMLElement)) {
+              if (!view.editable || !(event.target instanceof HTMLElement)) {
                 return false;
               }
 

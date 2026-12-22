@@ -14,8 +14,10 @@ import type { EditorState } from "prosemirror-state";
 import { CellSelection, selectedRect } from "prosemirror-tables";
 import {
   canMergeCells,
+  getAlignmentSetForCells,
   getAllSelectedRows,
   getCellsInRow,
+  getCellsInSelectedRows,
   isMergedCellSelection,
 } from "@shared/editor/queries/table";
 import { t } from "i18next";
@@ -58,29 +60,6 @@ function getRowColors(state: EditorState, rowIndex: number): Set<string> {
 }
 
 /**
- * Get the set of alignments used across the cells in a row. A cell with no
- * explicit alignment is treated as "left".
- *
- * @param state - the current editor state.
- * @param rowIndex - the row index.
- * @returns a set of alignment strings.
- */
-function getRowAlignments(state: EditorState, rowIndex: number): Set<string> {
-  const alignments = new Set<string>();
-  const cells = getCellsInRow(rowIndex)(state) || [];
-
-  cells.forEach((pos) => {
-    const node = state.doc.nodeAt(pos);
-    if (!node) {
-      return;
-    }
-    alignments.add(node.attrs.alignment ?? "left");
-  });
-
-  return alignments;
-}
-
-/**
  * Returns menu items for the table row selection toolbar.
  *
  * @param ctx - the current selection context.
@@ -103,7 +82,10 @@ export default function tableRowMenuItems(ctx: SelectionContext): MenuItem[] {
   // Inserting and moving act on a single row, so they are ambiguous when the
   // selection spans more than one.
   const isMultipleRows = getAllSelectedRows(state).length > 1;
-  const rowAlignments = getRowAlignments(state, index);
+  const rowAlignments = getAlignmentSetForCells(
+    state,
+    getCellsInSelectedRows(state, index)
+  );
   const isAlignment = (alignment: string) =>
     rowAlignments.size === 1 && rowAlignments.has(alignment);
   const rowColors = getRowColors(state, index);

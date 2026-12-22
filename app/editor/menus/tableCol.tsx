@@ -14,11 +14,12 @@ import {
   TableColumnsDistributeIcon,
 } from "outline-icons";
 import { CellSelection, selectedRect } from "prosemirror-tables";
-import { isNodeActive } from "@shared/editor/queries/isNodeActive";
 import {
   canMergeCells,
+  getAlignmentSetForCells,
   getAllSelectedColumns,
   getCellsInColumn,
+  getCellsInSelectedColumns,
   isMergedCellSelection,
   tableHasRowspan,
 } from "@shared/editor/queries/table";
@@ -77,7 +78,7 @@ export default function tableColMenuItems(ctx: SelectionContext): MenuItem[] {
 
   const index = ctx.colIndex!;
   const rtl = ctx.rtl;
-  const { schema, state } = ctx;
+  const { state } = ctx;
   const { selection } = state;
   const selectedCols = getAllSelectedColumns(state);
 
@@ -89,6 +90,12 @@ export default function tableColMenuItems(ctx: SelectionContext): MenuItem[] {
   // Inserting and moving act on a single column, so they are ambiguous when
   // the selection spans more than one.
   const isMultipleColumns = selectedCols.length > 1;
+  const colAlignments = getAlignmentSetForCells(
+    state,
+    getCellsInSelectedColumns(state, index)
+  );
+  const isAlignment = (alignment: string) =>
+    colAlignments.size === 1 && colAlignments.has(alignment);
   const colColors = getColumnColors(state, index);
   const hasBackground = colColors.size > 0;
   const activeColor =
@@ -108,33 +115,21 @@ export default function tableColMenuItems(ctx: SelectionContext): MenuItem[] {
           label: t("Align left"),
           icon: <AlignLeftIcon />,
           attrs: { index, alignment: "left" },
-          active: isNodeActive(schema.nodes.th, {
-            colspan: 1,
-            rowspan: 1,
-            alignment: "left",
-          }),
+          active: () => isAlignment("left"),
         },
         {
           name: "setColumnAttr",
           label: t("Align center"),
           icon: <AlignCenterIcon />,
           attrs: { index, alignment: "center" },
-          active: isNodeActive(schema.nodes.th, {
-            colspan: 1,
-            rowspan: 1,
-            alignment: "center",
-          }),
+          active: () => isAlignment("center"),
         },
         {
           name: "setColumnAttr",
           label: t("Align right"),
           icon: <AlignRightIcon />,
           attrs: { index, alignment: "right" },
-          active: isNodeActive(schema.nodes.th, {
-            colspan: 1,
-            rowspan: 1,
-            alignment: "right",
-          }),
+          active: () => isAlignment("right"),
         },
       ],
     },

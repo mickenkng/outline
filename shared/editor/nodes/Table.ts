@@ -16,6 +16,7 @@ import {
   addColumnBefore,
   addColumnAfter,
   addRowAndMoveSelection,
+  setCellAlignment,
   setColumnAttr,
   setRowAttr,
   createTable,
@@ -98,6 +99,7 @@ export default class Table extends Node {
   commands() {
     return {
       createTable,
+      setCellAlignment,
       setColumnAttr,
       setRowAttr,
       setTableAttr,

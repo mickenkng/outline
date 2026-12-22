@@ -1,12 +1,20 @@
 import type { Node } from "prosemirror-model";
-import type { Command, EditorState, Transaction } from "prosemirror-state";
+import {
+  TextSelection,
+  type Command,
+  type EditorState,
+  type Transaction,
+} from "prosemirror-state";
+import { CellSelection } from "prosemirror-tables";
 import type { EditorView } from "prosemirror-view";
 import {
   createEditorStateWithSelection,
   doc,
+  p,
   table,
   tr,
   td,
+  th,
 } from "@shared/test/editor";
 import { canMergeCells, getRowIndex } from "../queries/table";
 import {
@@ -18,7 +26,9 @@ import {
   mergeCellsAndCollapse,
   selectColumn,
   selectRow,
+  setCellAlignment,
   sortTable,
+  toggleCellSelectionBackground,
 } from "./table";
 
 /**
@@ -280,12 +290,176 @@ describe("table insert commands with a view", () => {
       const editorView: Pick<EditorView, "state" | "dispatch"> = view;
 
       expect(() =>
-        command(
-          view.state,
-          view.dispatch,
-          editorView as EditorView
-        )
+        command(view.state, view.dispatch, editorView as EditorView)
       ).not.toThrow();
     }
   );
+});
+
+/**
+ * Returns the alignment attribute of each cell in the first table of the state.
+ */
+function getCellAlignments(state: EditorState): (string | null)[][] {
+  const rows: (string | null)[][] = [];
+  (state.doc.firstChild as Node).forEach((row) => {
+    const cells: (string | null)[] = [];
+    row.forEach((cell) => {
+      cells.push(cell.attrs.alignment);
+    });
+    rows.push(cells);
+  });
+  return rows;
+}
+
+/**
+ * Collects the document positions of all td/th cells in the first table.
+ */
+function getTableCellPositions(state: EditorState): number[] {
+  const positions: number[] = [];
+  state.doc.descendants((node, pos) => {
+    if (node.type.name === "td" || node.type.name === "th") {
+      positions.push(pos);
+    }
+  });
+  return positions;
+}
+
+describe("setCellAlignment", () => {
+  it("aligns only the selected cells in a multi-cell CellSelection and preserves the selection", () => {
+    const testDoc = doc([
+      table([
+        tr([th("h0"), th("h1"), th("h2")]),
+        tr([td("a0"), td("a1"), td("a2")]),
+        tr([td("b0"), td("b1"), td("b2")]),
+      ]),
+    ]);
+    const base = createEditorStateWithSelection(testDoc, 4);
+    const positions = getTableCellPositions(base);
+
+    // Select a 2x2 block covering (0,1), (0,2), (1,1), (1,2)
+    const selected = base.apply(
+      base.tr.setSelection(
+        CellSelection.create(testDoc, positions[1], positions[5])
+      )
+    );
+
+    const aligned = run(selected, setCellAlignment({ alignment: "center" }));
+
+    expect(getCellAlignments(aligned)).toEqual([
+      [null, "center", "center"],
+      [null, "center", "center"],
+      [null, null, null],
+    ]);
+    expect(aligned.selection instanceof CellSelection).toBe(true);
+    expect((aligned.selection as CellSelection).$anchorCell.pos).toBe(
+      positions[1]
+    );
+    expect((aligned.selection as CellSelection).$headCell.pos).toBe(
+      positions[5]
+    );
+  });
+
+  it("aligns a single cell when text inside that cell is selected and preserves TextSelection", () => {
+    const testDoc = doc([
+      table([tr([td("alpha"), td("beta")]), tr([td("gamma"), td("delta")])]),
+    ]);
+    const base = createEditorStateWithSelection(testDoc, 4);
+    const positions = getTableCellPositions(base);
+    const cellTextStart = positions[1] + 2;
+
+    const textSelected = base.apply(
+      base.tr.setSelection(
+        TextSelection.create(testDoc, cellTextStart, cellTextStart + 4)
+      )
+    );
+
+    const aligned = run(textSelected, setCellAlignment({ alignment: "right" }));
+
+    expect(getCellAlignments(aligned)).toEqual([
+      [null, "right"],
+      [null, null],
+    ]);
+    expect(aligned.selection instanceof TextSelection).toBe(true);
+    expect(aligned.selection.from).toBe(cellTextStart);
+    expect(aligned.selection.to).toBe(cellTextStart + 4);
+  });
+
+  it("preserves existing cell attributes such as colspan, rowspan, colwidth, and marks", () => {
+    const testDoc = doc([
+      table([
+        tr([td("merged", { colspan: 2, colwidth: [120, 140] }), td("side")]),
+        tr([td("c0"), td("c1"), td("c2")]),
+      ]),
+    ]);
+    const base = createEditorStateWithSelection(testDoc, 4);
+    const positions = getTableCellPositions(base);
+    let selected = base.apply(
+      base.tr.setSelection(
+        CellSelection.create(testDoc, positions[0], positions[0])
+      )
+    );
+    selected = run(
+      selected,
+      toggleCellSelectionBackground({ color: "#ffeeaa" })
+    );
+
+    const aligned = run(selected, setCellAlignment({ alignment: "right" }));
+    const mergedCell = aligned.doc.nodeAt(positions[0]);
+
+    expect(mergedCell?.attrs).toMatchObject({
+      alignment: "right",
+      colspan: 2,
+      rowspan: 1,
+      colwidth: [120, 140],
+      marks: [{ type: "background", attrs: { color: "#ffeeaa" } }],
+    });
+  });
+
+  it("returns false outside a table or when selection spans outside a cell", () => {
+    const testDoc = doc([table([tr([td("inside")])]), p("outside")]);
+    const outsideState = createEditorStateWithSelection(
+      testDoc,
+      testDoc.content.size - 2
+    );
+
+    const dispatch = vi.fn();
+    expect(
+      setCellAlignment({ alignment: "center" })(outsideState, dispatch)
+    ).toBe(false);
+    expect(dispatch).not.toHaveBeenCalled();
+
+    const spanningState = outsideState.apply(
+      outsideState.tr.setSelection(
+        TextSelection.create(testDoc, 4, testDoc.content.size - 2)
+      )
+    );
+    expect(
+      setCellAlignment({ alignment: "center" })(spanningState, dispatch)
+    ).toBe(false);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("does not dispatch a transaction when selected cells already have the target alignment", () => {
+    const testDoc = doc([
+      table([
+        tr([
+          td("a", { alignment: "center" }),
+          td("b", { alignment: "center" }),
+        ]),
+      ]),
+    ]);
+    const base = createEditorStateWithSelection(testDoc, 4);
+    const positions = getTableCellPositions(base);
+    const selected = base.apply(
+      base.tr.setSelection(
+        CellSelection.create(testDoc, positions[0], positions[1])
+      )
+    );
+
+    const dispatch = vi.fn();
+    expect(setCellAlignment({ alignment: "center" })(selected, dispatch)).toBe(
+      true
+    );
+    expect(dispatch).not.toHaveBeenCalled();
+  });
 });

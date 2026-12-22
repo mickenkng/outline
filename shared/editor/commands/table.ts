@@ -26,6 +26,7 @@ import { isCurrency, parseCurrency } from "../../utils/currency";
 import { parseDate } from "../../utils/date";
 import { isIPv4Address, parseIPv4 } from "../../utils/ip";
 import { chainTransactions } from "../lib/chainTransactions";
+import { isValidCellAlignment } from "../lib/table";
 import {
   getFilteredTableRows,
   openTableFilterMenu,
@@ -39,6 +40,7 @@ import {
   getCellsInRow,
   getCellsInSelectedColumns,
   getCellsInSelectedRows,
+  getSelectedCellPositions,
   isHeaderEnabled,
   isTableSelected,
   getWidthFromDom,
@@ -935,6 +937,52 @@ export function setRowAttr({
 
       dispatch(tr);
     }
+    return true;
+  };
+}
+
+/**
+ * Set text alignment on all currently selected table cells, or on the single
+ * table cell containing the selection.
+ *
+ * Note: Cell alignment is a per-cell attribute, so aligning individual cells
+ * cannot be represented in the markdown serialization of the table (which only
+ * supports per-column alignment) – it is preserved in the collaborative document.
+ *
+ * @param attrs the alignment attribute to set.
+ * @return the command.
+ */
+export function setCellAlignment({
+  alignment,
+}: {
+  alignment: "left" | "center" | "right" | null;
+}): Command {
+  return (state, dispatch) => {
+    if (!isValidCellAlignment(alignment)) {
+      return false;
+    }
+
+    const cells = getSelectedCellPositions(state);
+    if (cells.length === 0) {
+      return false;
+    }
+
+    if (dispatch) {
+      let tr = state.tr;
+      cells.forEach((pos) => {
+        const node = state.doc.nodeAt(pos);
+        if (!node || node.attrs.alignment === alignment) {
+          return;
+        }
+
+        tr = tr.setNodeAttribute(pos, "alignment", alignment);
+      });
+
+      if (tr.docChanged) {
+        dispatch(tr);
+      }
+    }
+
     return true;
   };
 }

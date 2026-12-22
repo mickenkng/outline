@@ -2,6 +2,7 @@ import type { EditorState, Transaction } from "prosemirror-state";
 import type { TableRect } from "prosemirror-tables";
 import {
   CellSelection,
+  cellAround,
   isInTable,
   mergeCells,
   selectedRect,
@@ -664,6 +665,77 @@ export function getColorSetForSelectedCells(selection: Selection): Set<string> {
     }
   });
   return colors;
+}
+
+/**
+ * Get the document positions of every cell targeted by the current selection.
+ *
+ * When a `CellSelection` is active, returns every cell in that selection.
+ * Otherwise, if both ends of the selection lie within the same table cell,
+ * returns that single cell's position.
+ *
+ * @param state the current editor state.
+ * @return an array of unique cell node positions.
+ */
+export function getSelectedCellPositions(state: EditorState): number[] {
+  const { selection } = state;
+
+  if (selection instanceof CellSelection) {
+    const positions: number[] = [];
+    selection.forEachCell((_cell, pos) => {
+      positions.push(pos);
+    });
+    return positions;
+  }
+
+  const $fromCell = cellAround(selection.$from);
+  const $toCell = cellAround(selection.$to);
+
+  if ($fromCell && $toCell && $fromCell.pos === $toCell.pos) {
+    return [$fromCell.pos];
+  }
+
+  return [];
+}
+
+/**
+ * Get the set of alignments used across the cells at the given positions.
+ * A cell with no explicit alignment is treated as `"left"`.
+ *
+ * @param state the current editor state.
+ * @param positions cell node positions in the document.
+ * @return a set of alignment strings (`"left"`, `"center"`, `"right"`).
+ */
+export function getAlignmentSetForCells(
+  state: EditorState,
+  positions: number[]
+): Set<string> {
+  const alignments = new Set<string>();
+
+  positions.forEach((pos) => {
+    const node = state.doc.nodeAt(pos);
+    if (!node) {
+      return;
+    }
+
+    alignments.add(node.attrs.alignment ?? "left");
+  });
+
+  return alignments;
+}
+
+/**
+ * Get the set of alignments used across the currently selected table cells.
+ * A cell with no explicit alignment is treated as `"left"`. Returns an empty
+ * set when the selection is not inside a table cell.
+ *
+ * @param state the current editor state.
+ * @return a set of alignment strings (`"left"`, `"center"`, `"right"`).
+ */
+export function getAlignmentSetForSelectedCells(
+  state: EditorState
+): Set<string> {
+  return getAlignmentSetForCells(state, getSelectedCellPositions(state));
 }
 
 /**

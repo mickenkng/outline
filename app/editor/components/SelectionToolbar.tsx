@@ -6,6 +6,7 @@ import * as React from "react";
 
 import filterExcessSeparators from "@shared/editor/lib/filterExcessSeparators";
 import { buildSelectionContext } from "@shared/editor/lib/buildSelectionContext";
+import { getEventTargetElement } from "@shared/editor/lib/eventTarget";
 import {
   getMarkRange,
   getMarkRangeNodeSelection,
@@ -161,14 +162,16 @@ export const SelectionToolbar = observer(function SelectionToolbar(
 
   React.useLayoutEffect(() => {
     const handleClickOutside = (ev: MouseEvent): void => {
+      const target = getEventTargetElement(ev);
+
       if (
-        ev.target instanceof HTMLElement &&
-        menuRef.current &&
-        menuRef.current.contains(ev.target)
+        target &&
+        (menuRef.current?.contains(target) ||
+          target.closest("[data-radix-popper-content-wrapper], [role='menu']"))
       ) {
         return;
       }
-      if (view.dom.contains(ev.target as HTMLElement)) {
+      if (target && view.dom.contains(target)) {
         return;
       }
 

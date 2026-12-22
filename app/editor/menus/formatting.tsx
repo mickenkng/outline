@@ -1,4 +1,7 @@
 import {
+  AlignCenterIcon,
+  AlignLeftIcon,
+  AlignRightIcon,
   BoldIcon,
   CodeIcon,
   Heading1Icon,
@@ -22,6 +25,7 @@ import {
   PaletteIcon,
   CollapseIcon,
 } from "outline-icons";
+import type { EditorState } from "prosemirror-state";
 import { v4 as uuidv4 } from "uuid";
 import CellBackgroundColorPicker from "../components/CellBackgroundColorPicker";
 import HighlightColorPicker from "../components/HighlightColorPicker";
@@ -41,6 +45,7 @@ import { metaDisplay } from "@shared/utils/keyboard";
 import { t } from "i18next";
 import CircleIcon from "~/components/Icons/CircleIcon";
 import {
+  getAlignmentSetForSelectedCells,
   getColorSetForSelectedCells,
   getDocumentTableBackgroundColors,
   hasNodeAttrMarkCellSelection,
@@ -90,6 +95,16 @@ export default function formattingMenuItems(ctx: SelectionContext): MenuItem[] {
     : false;
 
   const selectedCellsColorSet = getColorSetForSelectedCells(state.selection);
+  const selectedCellAlignments = getAlignmentSetForSelectedCells(state);
+  const activeCellAlignment =
+    selectedCellAlignments.size === 1
+      ? selectedCellAlignments.values().next().value
+      : undefined;
+  const isCellAlignment =
+    (alignment: "left" | "center" | "right") => (editorState: EditorState) => {
+      const alignments = getAlignmentSetForSelectedCells(editorState);
+      return alignments.size === 1 && alignments.has(alignment);
+    };
   const canFormat = !isInCodeBlock;
 
   // The block controls come first, so they are the ones on screen with a bare
@@ -452,6 +467,42 @@ export default function formattingMenuItems(ctx: SelectionContext): MenuItem[] {
           },
         ];
       },
+    },
+    {
+      group: MenuItemGroup.inline,
+      tooltip: t("Align"),
+      icon:
+        activeCellAlignment === "center" ? (
+          <AlignCenterIcon />
+        ) : activeCellAlignment === "right" ? (
+          <AlignRightIcon />
+        ) : (
+          <AlignLeftIcon />
+        ),
+      visible: canFormat && selectedCellAlignments.size > 0,
+      children: (): MenuItem[] => [
+        {
+          name: "setCellAlignment",
+          label: t("Align left"),
+          icon: <AlignLeftIcon />,
+          attrs: { alignment: "left" },
+          active: isCellAlignment("left"),
+        },
+        {
+          name: "setCellAlignment",
+          label: t("Align center"),
+          icon: <AlignCenterIcon />,
+          attrs: { alignment: "center" },
+          active: isCellAlignment("center"),
+        },
+        {
+          name: "setCellAlignment",
+          label: t("Align right"),
+          icon: <AlignRightIcon />,
+          attrs: { alignment: "right" },
+          active: isCellAlignment("right"),
+        },
+      ],
     },
     {
       name: "code_inline",

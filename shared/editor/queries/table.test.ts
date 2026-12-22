@@ -6,9 +6,14 @@ import {
   p,
   table,
   td,
+  th,
   tr,
 } from "@shared/test/editor";
-import { hasTableSelectionChanged } from "./table";
+import {
+  getAlignmentSetForSelectedCells,
+  getSelectedCellPositions,
+  hasTableSelectionChanged,
+} from "./table";
 
 /**
  * Document layout:
@@ -90,5 +95,94 @@ describe("hasTableSelectionChanged", () => {
     );
     const t = selected.tr.setSelection(TextSelection.create(selected.doc, 4));
     expect(hasTableSelectionChanged(t, selected, selected.apply(t))).toBe(true);
+  });
+});
+
+describe("getSelectedCellPositions", () => {
+  it("returns all cell positions in a multi-cell CellSelection", () => {
+    const s = state(4);
+    const selected = s.apply(
+      s.tr.setSelection(CellSelection.create(s.doc, 2, 9))
+    );
+    expect(getSelectedCellPositions(selected)).toEqual([2, 9]);
+  });
+
+  it("returns the enclosing cell position for a TextSelection inside one cell", () => {
+    const s = state(4);
+    const rangeSelected = s.apply(
+      s.tr.setSelection(TextSelection.create(s.doc, 4, 7))
+    );
+    expect(getSelectedCellPositions(s)).toEqual([2]);
+    expect(getSelectedCellPositions(rangeSelected)).toEqual([2]);
+  });
+
+  it("returns an empty array outside a table or spanning outside a cell", () => {
+    const outside = state(19);
+    expect(getSelectedCellPositions(outside)).toEqual([]);
+
+    const spanning = outside.apply(
+      outside.tr.setSelection(TextSelection.create(outside.doc, 4, 21))
+    );
+    expect(getSelectedCellPositions(spanning)).toEqual([]);
+  });
+});
+
+describe("getAlignmentSetForSelectedCells", () => {
+  it("treats unset cell alignment as left and reports uniform vs mixed alignments", () => {
+    const testDoc = doc([
+      table([
+        tr([
+          th("H1", { alignment: "center" }),
+          th("H2", { alignment: "center" }),
+        ]),
+        tr([td("A"), td("B", { alignment: "right" })]),
+      ]),
+      p("outside"),
+    ]);
+
+    const cellPositions: number[] = [];
+    testDoc.descendants((node, pos) => {
+      if (node.type.name === "td" || node.type.name === "th") {
+        cellPositions.push(pos);
+      }
+    });
+
+    const base = createEditorStateWithSelection(testDoc, 4);
+
+    // Header row: both centered
+    const headersSelected = base.apply(
+      base.tr.setSelection(
+        CellSelection.create(testDoc, cellPositions[0], cellPositions[1])
+      )
+    );
+    expect(
+      Array.from(getAlignmentSetForSelectedCells(headersSelected))
+    ).toEqual(["center"]);
+
+    // Body row: null (left) and right -> mixed
+    const bodySelected = base.apply(
+      base.tr.setSelection(
+        CellSelection.create(testDoc, cellPositions[2], cellPositions[3])
+      )
+    );
+    expect(getAlignmentSetForSelectedCells(bodySelected)).toEqual(
+      new Set(["left", "right"])
+    );
+
+    // Single cell with default null alignment -> treated as left
+    const singleLeft = createEditorStateWithSelection(
+      testDoc,
+      cellPositions[2] + 2
+    );
+    expect(Array.from(getAlignmentSetForSelectedCells(singleLeft))).toEqual([
+      "left",
+    ]);
+
+    // Outside table -> empty set
+    const outside = createEditorStateWithSelection(
+      testDoc,
+      testDoc.content.size - 2
+    );
+    expect(getAlignmentSetForSelectedCells(outside).size).toBe(0);
   });
 });

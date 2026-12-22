@@ -58,6 +58,10 @@ export type Props<T extends MenuItem = MenuItem> = {
   ) => React.ReactNode;
   filterable?: boolean;
   items: T[];
+  /** Optional viewport coordinates to anchor the menu at instead of the caret. */
+  anchorPosition?: { x: number; y: number } | null;
+  /** Whether selecting an item should strip a preceding trigger character. Defaults to true. */
+  clearTrigger?: boolean;
 };
 
 /** Incrementing counter used to generate unique, stable ids per menu instance. */
@@ -229,18 +233,35 @@ function SuggestionsMenu<T extends MenuItem>(props: Props<T>) {
     getBoundingClientRect: () => caretRectRef.current,
   }));
 
-  // Compute and store the caret rect during render so it is available before
+  // Compute and store the anchor rect during render so it is available before
   // the Radix popper effect runs for the first time.
-  const caretRect = React.useMemo(
-    () => (props.isActive ? measureCaretRect(view) : new DOMRect()),
-    [props.isActive, view]
-  );
+  const caretRect = React.useMemo(() => {
+    if (!props.isActive) {
+      return new DOMRect();
+    }
+
+    if (props.anchorPosition) {
+      return new DOMRect(props.anchorPosition.x, props.anchorPosition.y, 0, 0);
+    }
+
+    return measureCaretRect(view);
+  }, [props.isActive, props.anchorPosition, view]);
 
   // Keep the last known rect when measuring fails, rather than collapsing the
   // anchor to the top left corner of the viewport.
   if (caretRect) {
     caretRectRef.current = caretRect;
   }
+
+  const anchorPosition = props.anchorPosition;
+  const popoverAnchor = React.useMemo(() => {
+    if (props.isActive && anchorPosition) {
+      const rect = new DOMRect(anchorPosition.x, anchorPosition.y, 0, 0);
+      return { getBoundingClientRect: () => rect };
+    }
+
+    return caretAnchor;
+  }, [props.isActive, anchorPosition, caretAnchor]);
 
   // Measuring fails while the editor view is mid-update, as the DOM and the
   // view descriptors are briefly out of sync. Measure again on the next frame,
@@ -300,6 +321,10 @@ function SuggestionsMenu<T extends MenuItem>(props: Props<T>) {
   }, [props.search]);
 
   const handleClearSearch = React.useCallback(() => {
+    if (props.clearTrigger === false && !props.search) {
+      return;
+    }
+
     const { state, dispatch } = view;
     const selection =
       isMobile && selectionRef.current ? selectionRef.current : state.selection;
@@ -308,7 +333,7 @@ function SuggestionsMenu<T extends MenuItem>(props: Props<T>) {
       : [props.trigger];
     const triggerLength = triggers[0].length;
     const poss = state.doc.cut(
-      selection.from - (props.search ?? "").length - triggerLength,
+      Math.max(0, selection.from - (props.search ?? "").length - triggerLength),
       selection.from
     );
     const trimTrigger = triggers.some((t) => poss.textContent.startsWith(t));
@@ -330,7 +355,7 @@ function SuggestionsMenu<T extends MenuItem>(props: Props<T>) {
         selection.to
       )
     );
-  }, [props.search, props.trigger, view, isMobile]);
+  }, [props.clearTrigger, props.search, props.trigger, view, isMobile]);
 
   const restoreSelection = React.useCallback(() => {
     if (!isMobile) {
@@ -1145,7 +1170,7 @@ function SuggestionsMenu<T extends MenuItem>(props: Props<T>) {
   return (
     <>
       <Popover open={isActive} onOpenChange={handleOpenChange} modal={false}>
-        <PopoverAnchor virtualRef={{ current: caretAnchor }} />
+        <PopoverAnchor virtualRef={{ current: popoverAnchor }} />
         <BouncyPopoverContent
           side="bottom"
           align="start"

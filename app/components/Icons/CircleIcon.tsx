@@ -18,6 +18,7 @@ export default function CircleIcon({
 }: Props) {
   const isGradient = color === "rainbow";
   const fillValue = isGradient ? "url(#circleIconGradient)" : color;
+  const showOutline = retainColor && !isGradient && color !== "transparent";
 
   return (
     <svg
@@ -44,7 +45,14 @@ export default function CircleIcon({
           </linearGradient>
         </defs>
       )}
-      <circle cx="12" cy="12" r="8" />
+      <circle
+        cx="12"
+        cy="12"
+        r="8"
+        stroke={showOutline ? "currentColor" : undefined}
+        strokeOpacity={showOutline ? 0.2 : undefined}
+        strokeWidth={showOutline ? 1 : undefined}
+      />
       {secondaryColor && (
         <path d="M17.657 6.343A8 8 0 0 1 6.343 17.657Z" fill={secondaryColor} />
       )}

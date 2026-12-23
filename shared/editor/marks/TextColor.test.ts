@@ -29,7 +29,7 @@ describe("text_color", () => {
     it("round trips through HTML", () => {
       const element = render("red");
       expect(element.firstElementChild?.getAttribute("style")).toEqual(
-        "color: var(--text-color-red, #A52A2B);"
+        "color: var(--text-color-red, #BF0F14);"
       );
 
       const doc = DOMParser.fromSchema(schema).parse(element).toJSON();
@@ -57,16 +57,16 @@ describe.runIf(typeof document !== "undefined")("text_color parsing", () => {
   }
 
   it("matches a pasted preset color, including its theme values", () => {
-    expect(parseMarks(`<span style="color: #A52A2B">text</span>`)).toEqual([
+    expect(parseMarks(`<span style="color: #BF0F14">text</span>`)).toEqual([
       { type: "text_color", attrs: { color: "red" } },
     ]);
     expect(
-      parseMarks(`<span style="color: rgb(254, 155, 147)">text</span>`)
+      parseMarks(`<span style="color: rgb(255, 142, 144)">text</span>`)
     ).toEqual([{ type: "text_color", attrs: { color: "red" } }]);
   });
 
   it("matches a pasted preset color on any element", () => {
-    expect(parseMarks(`<strong style="color: #A52A2B">text</strong>`)).toEqual([
+    expect(parseMarks(`<strong style="color: #BF0F14">text</strong>`)).toEqual([
       { type: "strong" },
       { type: "text_color", attrs: { color: "red" } },
     ]);

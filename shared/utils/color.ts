@@ -266,9 +266,9 @@ const colorPalette: {
   },
   {
     value: "red",
-    text: { light: "#A52A2B", dark: "#FE9B93" },
-    highlight: { legacy: "#FA551E", light: "#FED6D2", dark: "#612E2B" },
-    cell: { light: "#FEE9E6", dark: "#3F2220" },
+    text: { light: "#BF0F14", dark: "#FF8E90" },
+    highlight: { legacy: "#FA551E", light: "#FFD1D1", dark: "#82181B" },
+    cell: { light: "#FFD9D9", dark: "#61181B" },
   },
 ];
 
@@ -315,7 +315,7 @@ export const cellBackgroundPresets: ThemedPresetColor[] = colorPalette.map(
     legacy: rgbaToHex({ ...parseToRgb(color.highlight.legacy), alpha: 0.7 }),
     value: color.value,
     variable: `--cell-background-${color.value}`,
-    swatch: swatch(color.value, color.text.light),
+    swatch: `var(--cell-background-${color.value}, ${color.cell.light})`,
   })
 );
 

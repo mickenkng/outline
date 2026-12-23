@@ -216,4 +216,10 @@ describe("preset colors", () => {
       }
     }
   );
+
+  it("uses cell background CSS variables for cell background swatches", () => {
+    for (const preset of cellBackgroundPresets) {
+      expect(preset.swatch).toBe(`var(${preset.variable}, ${preset.light})`);
+    }
+  });
 });

@@ -5,6 +5,7 @@ import type { EditorView } from "prosemirror-view";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
 import styled from "styled-components";
+import { sortTableAtPosition } from "@shared/editor/commands/table";
 import {
   getTableColumnColors,
   getTableColumnValues,
@@ -249,7 +250,7 @@ const TableFilterForm = observer(function TableFilterForm({
 
   const isReadOnly = !view.editable;
   const activeColumnSort =
-    localSort?.column === target.column ? localSort : null;
+    isReadOnly && localSort?.column === target.column ? localSort : null;
 
   const filters = local ?? parseTableFilters(table.attrs.filters);
   const filter: TableFilter = filters.find(
@@ -305,6 +306,15 @@ const TableFilterForm = observer(function TableFilterForm({
   };
 
   const handleSortDirection = (direction: TableSortDirection) => {
+    if (!isReadOnly) {
+      sortTableAtPosition({
+        pos: target.pos,
+        index: target.column,
+        direction,
+      })(view.state, view.dispatch);
+      return;
+    }
+
     if (activeColumnSort?.direction === direction) {
       updateSort(null);
       return;
@@ -313,6 +323,16 @@ const TableFilterForm = observer(function TableFilterForm({
   };
 
   const handleSortByColor = (color: string) => {
+    if (!isReadOnly) {
+      sortTableAtPosition({
+        pos: target.pos,
+        index: target.column,
+        direction: TableSortDirection.Color,
+        color,
+      })(view.state, view.dispatch);
+      return;
+    }
+
     if (
       activeColumnSort?.direction === TableSortDirection.Color &&
       normalizeCellColor(activeColumnSort.color) === normalizeCellColor(color)
@@ -437,64 +457,55 @@ const TableFilterForm = observer(function TableFilterForm({
 
   return (
     <Flex column gap={12}>
-      {isReadOnly && (
-        <>
-          <Flex column gap={6}>
-            <SectionLabel>{t("Sort")}</SectionLabel>
-            <Flex gap={6}>
-              <SortButton
-                type="button"
-                $active={activeColumnSort?.direction === TableSortDirection.Asc}
-                onClick={() => handleSortDirection(TableSortDirection.Asc)}
-              >
-                {t("Sort A → Z")}
-              </SortButton>
-              <SortButton
-                type="button"
-                $active={
-                  activeColumnSort?.direction === TableSortDirection.Desc
-                }
-                onClick={() => handleSortDirection(TableSortDirection.Desc)}
-              >
-                {t("Sort Z → A")}
-              </SortButton>
-            </Flex>
-            {columnColors.length > 0 && (
-              <Flex column gap={4}>
-                <Text type="tertiary" size="small">
-                  {t("Sort by color")}
-                </Text>
-                <ColorSwatchRow>
-                  {columnColors.map((color) => {
-                    const isSelected =
-                      activeColumnSort?.direction ===
-                        TableSortDirection.Color &&
-                      normalizeCellColor(activeColumnSort.color) === color;
-                    const label = getColorLabel(color, t);
-                    return (
-                      <ColorSwatchButton
-                        key={color || "none"}
-                        type="button"
-                        title={label}
-                        aria-label={t("Sort by {{ color }}", { color: label })}
-                        aria-pressed={isSelected}
-                        $color={
-                          color
-                            ? presetSwatch(TableCell.presetColors, color)
-                            : ""
-                        }
-                        $active={isSelected}
-                        onClick={() => handleSortByColor(color)}
-                      />
-                    );
-                  })}
-                </ColorSwatchRow>
-              </Flex>
-            )}
+      <Flex column gap={6}>
+        <SectionLabel>{t("Sort")}</SectionLabel>
+        <Flex gap={6}>
+          <SortButton
+            type="button"
+            $active={activeColumnSort?.direction === TableSortDirection.Asc}
+            onClick={() => handleSortDirection(TableSortDirection.Asc)}
+          >
+            {t("Sort A → Z")}
+          </SortButton>
+          <SortButton
+            type="button"
+            $active={activeColumnSort?.direction === TableSortDirection.Desc}
+            onClick={() => handleSortDirection(TableSortDirection.Desc)}
+          >
+            {t("Sort Z → A")}
+          </SortButton>
+        </Flex>
+        {columnColors.length > 0 && (
+          <Flex column gap={4}>
+            <Text type="tertiary" size="small">
+              {t("Sort by color")}
+            </Text>
+            <ColorSwatchRow>
+              {columnColors.map((color) => {
+                const isSelected =
+                  activeColumnSort?.direction === TableSortDirection.Color &&
+                  normalizeCellColor(activeColumnSort.color) === color;
+                const label = getColorLabel(color, t);
+                return (
+                  <ColorSwatchButton
+                    key={color || "none"}
+                    type="button"
+                    title={label}
+                    aria-label={t("Sort by {{ color }}", { color: label })}
+                    aria-pressed={isSelected}
+                    $color={
+                      color ? presetSwatch(TableCell.presetColors, color) : ""
+                    }
+                    $active={isSelected}
+                    onClick={() => handleSortByColor(color)}
+                  />
+                );
+              })}
+            </ColorSwatchRow>
           </Flex>
-          <Divider />
-        </>
-      )}
+        )}
+      </Flex>
+      <Divider />
       <InputSelect
         label={t("Condition")}
         labelHidden

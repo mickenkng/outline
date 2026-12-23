@@ -22,6 +22,7 @@ import {
 import { findChildren } from "../queries/findChildren";
 import { isInlineTransaction } from "../queries/isInlineTransaction";
 import { hasTableRole } from "../queries/table";
+import { cellBackgroundPresets, presetSwatch } from "../../utils/color";
 import { EditorStyleHelper } from "../styles/EditorStyleHelper";
 import { cn } from "../styles/utils";
 import { TableSortDirection, type TableFilter, type TableSort } from "../types";
@@ -751,7 +752,10 @@ function buildFilterButton(
           : t("Sort or filter column")
       );
       if (sortDirection === TableSortDirection.Color && sort?.color) {
-        button.style.setProperty("--sort-color", sort.color);
+        button.style.setProperty(
+          "--sort-color",
+          presetSwatch(cellBackgroundPresets, sort.color)
+        );
       }
       return button;
     },

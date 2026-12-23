@@ -1,8 +1,8 @@
 import type { Node } from "prosemirror-model";
 import {
+  EditorState,
   TextSelection,
   type Command,
-  type EditorState,
   type Transaction,
 } from "prosemirror-state";
 import { CellSelection } from "prosemirror-tables";
@@ -16,7 +16,14 @@ import {
   td,
   th,
 } from "@shared/test/editor";
+import {
+  TableFilterPlugin,
+  openTableFilterMenu,
+  setLocalTableFilters,
+  tableFilterPluginKey,
+} from "../plugins/TableFilterPlugin";
 import { canMergeCells, getRowIndex } from "../queries/table";
+import { TableFilterOperator, TableSortDirection } from "../types";
 import {
   addColumnAfter,
   addColumnBefore,
@@ -28,6 +35,7 @@ import {
   selectRow,
   setCellAlignment,
   sortTable,
+  sortTableAtPosition,
   toggleCellSelectionBackground,
 } from "./table";
 
@@ -168,6 +176,199 @@ describe("sortTable", () => {
       ["20", "192.168.20.2"],
       ["20", "192.168.20.10"],
     ]);
+  });
+});
+
+describe("sortTableAtPosition", () => {
+  it("sorts ascending and descending when selection is outside the table", () => {
+    const testDoc = doc([
+      p("Intro"),
+      table([
+        tr([th("Host"), th("IP")]),
+        tr([td("c"), td("192.168.1.10")]),
+        tr([td("a"), td("192.168.1.2")]),
+        tr([td("b"), td("192.168.1.9")]),
+      ]),
+    ]);
+    const tablePos = testDoc.child(0).nodeSize;
+    let state = createEditorStateWithSelection(testDoc, 1);
+
+    state = run(
+      state,
+      sortTableAtPosition({
+        pos: tablePos,
+        index: 1,
+        direction: TableSortDirection.Asc,
+      })
+    );
+
+    const readRows = (s: EditorState) => {
+      const result: string[][] = [];
+      s.doc.nodeAt(tablePos)?.forEach((row) => {
+        const cells: string[] = [];
+        row.forEach((cell) => cells.push(cell.textContent));
+        result.push(cells);
+      });
+      return result;
+    };
+
+    expect(readRows(state)).toEqual([
+      ["Host", "IP"],
+      ["a", "192.168.1.2"],
+      ["b", "192.168.1.9"],
+      ["c", "192.168.1.10"],
+    ]);
+
+    state = run(
+      state,
+      sortTableAtPosition({
+        pos: tablePos,
+        index: 0,
+        direction: TableSortDirection.Desc,
+      })
+    );
+
+    expect(readRows(state)).toEqual([
+      ["Host", "IP"],
+      ["c", "192.168.1.10"],
+      ["b", "192.168.1.9"],
+      ["a", "192.168.1.2"],
+    ]);
+  });
+
+  it("sorts rows by cell background color including legacy preset hex values", () => {
+    const testDoc = doc([
+      table([
+        tr([th("Name"), th("Status")]),
+        tr([td("First"), td("Plain")]),
+        tr([
+          td("Second"),
+          td("Yellow", {
+            marks: [{ type: "background", attrs: { color: "yellow" } }],
+          }),
+        ]),
+        tr([
+          td("Third"),
+          td("Legacy yellow", {
+            marks: [{ type: "background", attrs: { color: "#fdea9bb3" } }],
+          }),
+        ]),
+      ]),
+    ]);
+
+    const state = run(
+      createEditorStateWithSelection(testDoc, 4),
+      sortTableAtPosition({
+        pos: 0,
+        index: 1,
+        direction: TableSortDirection.Color,
+        color: "yellow",
+      })
+    );
+
+    expect(getCells(state)).toEqual([
+      ["Name", "Status"],
+      ["Second", "Yellow"],
+      ["Third", "Legacy yellow"],
+      ["First", "Plain"],
+    ]);
+  });
+
+  it("moves rowspan-linked row groups together intact when sorting", () => {
+    const testDoc = doc([
+      table([
+        tr([th("Group"), th("Item")]),
+        tr([td("Zebra", { rowspan: 2 }), td("z1")]),
+        tr([td("z2")]),
+        tr([td("Alpha"), td("a1")]),
+      ]),
+    ]);
+
+    const state = run(
+      createEditorStateWithSelection(testDoc, 4),
+      sortTableAtPosition({
+        pos: 0,
+        index: 0,
+        direction: TableSortDirection.Asc,
+      })
+    );
+
+    expect(getCells(state)).toEqual([
+      ["Group", "Item"],
+      ["Alpha", "a1"],
+      ["Zebra:2", "z1"],
+      ["z2"],
+    ]);
+  });
+
+  it("keeps open filter menu and local filters intact after sorting", () => {
+    const testDoc = doc([
+      table([
+        tr([th("Name")]),
+        tr([td("Charlie")]),
+        tr([td("Alpha")]),
+        tr([td("Bravo")]),
+      ]),
+    ]);
+
+    let state = EditorState.create({
+      doc: testDoc,
+      plugins: [new TableFilterPlugin()],
+    });
+    state = state.apply(openTableFilterMenu(state.tr, { pos: 0, column: 0 }));
+    state = state.apply(
+      setLocalTableFilters(state.tr, 0, [
+        {
+          column: 0,
+          operator: TableFilterOperator.Contains,
+          values: ["a"],
+        },
+      ])
+    );
+
+    state = run(
+      state,
+      sortTableAtPosition({
+        pos: 0,
+        index: 0,
+        direction: TableSortDirection.Asc,
+      })
+    );
+
+    expect(getCells(state)).toEqual([
+      ["Name"],
+      ["Alpha"],
+      ["Bravo"],
+      ["Charlie"],
+    ]);
+    const pluginState = tableFilterPluginKey.getState(state);
+    expect(pluginState?.open).toEqual({ pos: 0, column: 0 });
+    expect(pluginState?.local.get(0)).toEqual([
+      {
+        column: 0,
+        operator: TableFilterOperator.Contains,
+        values: ["a"],
+      },
+    ]);
+  });
+
+  it("does not dispatch when rows are already in sorted order", () => {
+    const testDoc = doc([
+      table([tr([th("Name")]), tr([td("Alpha")]), tr([td("Bravo")])]),
+    ]);
+    const state = createEditorStateWithSelection(testDoc, 4);
+    let dispatched = false;
+
+    const ok = sortTableAtPosition({
+      pos: 0,
+      index: 0,
+      direction: TableSortDirection.Asc,
+    })(state, () => {
+      dispatched = true;
+    });
+
+    expect(ok).toBe(true);
+    expect(dispatched).toBe(false);
   });
 });
 

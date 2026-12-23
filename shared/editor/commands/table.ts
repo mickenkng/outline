@@ -28,6 +28,11 @@ import { isIPv4Address, parseIPv4 } from "../../utils/ip";
 import { chainTransactions } from "../lib/chainTransactions";
 import { isValidCellAlignment } from "../lib/table";
 import {
+  getCellBackgroundColor,
+  getTableRowGroups,
+  normalizeCellColor,
+} from "../lib/tableFilter";
+import {
   getFilteredTableRows,
   openTableFilterMenu,
   remapTableColumnFilters,
@@ -49,7 +54,7 @@ import {
   getColumnIndex,
   tableHasRowspan,
 } from "../queries/table";
-import { type NodeAttrMark, TableLayout } from "../types";
+import { type NodeAttrMark, TableLayout, TableSortDirection } from "../types";
 import { collapseSelection } from "./collapseSelection";
 import { RowSelection } from "../selection/RowSelection";
 import { ColumnSelection } from "../selection/ColumnSelection";
@@ -373,6 +378,114 @@ function isNullWidth({
   return !colwidth?.[0];
 }
 
+/**
+ * Sorts items in-place by their string cell values using automatic type
+ * detection (date, currency, IPv4 address, number, or locale text). Empty or
+ * non-matching values always sort to the end regardless of direction, and
+ * equal values preserve their original relative order.
+ *
+ * @param items the items to sort in place.
+ * @param getContent extracts the cell text for each item.
+ * @param direction sort direction ("asc" or "desc").
+ */
+function sortItemsByColumnText<T>(
+  items: T[],
+  getContent: (item: T) => string,
+  direction: "asc" | "desc"
+): void {
+  const columnData = items.map(getContent);
+
+  // Determine sorting type: date, currency, IP address, number, or text.
+  let compareAsDate = false;
+  let compareAsCurrency = false;
+  let compareAsIP = false;
+  let compareAsNumber = false;
+
+  const nonEmptyCells = columnData
+    .map((content) => content.trim())
+    .filter((content): content is string => content.length > 0);
+  if (nonEmptyCells.length > 0) {
+    // Dates require every cell to match; `every` short-circuits on the first
+    // miss, so the expensive date parsing is skipped for non-date columns.
+    compareAsDate = nonEmptyCells.every((cell) => parseDate(cell) !== null);
+
+    if (!compareAsDate) {
+      // Tally the remaining candidate types in a single pass. The checks are
+      // mutually exclusive and ordered by priority — IP must come before the
+      // number check, as IPs would otherwise be parsed as truncated numbers.
+      let currencyCount = 0;
+      let ipCount = 0;
+      let numberCount = 0;
+      for (const cell of nonEmptyCells) {
+        if (isCurrency(cell)) {
+          currencyCount++;
+        } else if (isIPv4Address(cell)) {
+          ipCount++;
+        } else if (!isNaN(parseFloat(cell))) {
+          numberCount++;
+        }
+      }
+
+      // Treat as a type if at least 2 cells match and they form a majority.
+      const isMajority = (count: number) =>
+        count >= 2 && count / nonEmptyCells.length >= 0.5;
+      if (isMajority(currencyCount)) {
+        compareAsCurrency = true;
+      } else if (isMajority(ipCount)) {
+        compareAsIP = true;
+      } else if (isMajority(numberCount)) {
+        compareAsNumber = true;
+      }
+    }
+  }
+
+  // Extracts a comparable value for the detected column type. Returns null
+  // for empty or non-matching cells, which always sort to the end.
+  const getSortValue = (content: string): number | string | null => {
+    if (!content) {
+      return null;
+    }
+    if (compareAsDate) {
+      return parseDate(content)?.getTime() ?? null;
+    }
+    if (compareAsCurrency) {
+      return parseCurrency(content);
+    }
+    if (compareAsIP) {
+      return parseIPv4(content);
+    }
+    if (compareAsNumber) {
+      const num = parseFloat(content);
+      return isNaN(num) ? null : num;
+    }
+    return content;
+  };
+
+  // Sort rows based on column at index. The comparator is direction-aware
+  // rather than reversing afterwards, so the sort stays stable in both
+  // directions — equal cells keep their prior order, which lets sorts be
+  // chained to build a multi-key order (e.g. sort by IP, then by VLAN).
+  const directionMultiplier = direction === "desc" ? -1 : 1;
+  items.sort((a, b) => {
+    const aValue = getSortValue(getContent(a));
+    const bValue = getSortValue(getContent(b));
+
+    // Empty or non-matching cells always go to the end, regardless of direction.
+    if (aValue === null) {
+      return bValue === null ? 0 : 1;
+    }
+    if (bValue === null) {
+      return -1;
+    }
+
+    const result =
+      typeof aValue === "string"
+        ? aValue.localeCompare(bValue as string)
+        : aValue - (bValue as number);
+    return directionMultiplier * result;
+  });
+}
+
 export function sortTable({
   index,
   direction,
@@ -440,95 +553,7 @@ export function sortTable({
       // column data before sort
       const columnData = rows.map(getCellContent);
 
-      // determine sorting type: date, currency, IP address, number, or text
-      let compareAsDate = false;
-      let compareAsCurrency = false;
-      let compareAsIP = false;
-      let compareAsNumber = false;
-
-      const nonEmptyCells = columnData
-        .map((content) => content.trim())
-        .filter((content): content is string => content.length > 0);
-      if (nonEmptyCells.length > 0) {
-        // Dates require every cell to match; `every` short-circuits on the first
-        // miss, so the expensive date parsing is skipped for non-date columns.
-        compareAsDate = nonEmptyCells.every((cell) => parseDate(cell) !== null);
-
-        if (!compareAsDate) {
-          // Tally the remaining candidate types in a single pass. The checks are
-          // mutually exclusive and ordered by priority — IP must come before the
-          // number check, as IPs would otherwise be parsed as truncated numbers.
-          let currencyCount = 0;
-          let ipCount = 0;
-          let numberCount = 0;
-          for (const cell of nonEmptyCells) {
-            if (isCurrency(cell)) {
-              currencyCount++;
-            } else if (isIPv4Address(cell)) {
-              ipCount++;
-            } else if (!isNaN(parseFloat(cell))) {
-              numberCount++;
-            }
-          }
-
-          // Treat as a type if at least 2 cells match and they form a majority.
-          const isMajority = (count: number) =>
-            count >= 2 && count / nonEmptyCells.length >= 0.5;
-          if (isMajority(currencyCount)) {
-            compareAsCurrency = true;
-          } else if (isMajority(ipCount)) {
-            compareAsIP = true;
-          } else if (isMajority(numberCount)) {
-            compareAsNumber = true;
-          }
-        }
-      }
-
-      // Extracts a comparable value for the detected column type. Returns null
-      // for empty or non-matching cells, which always sort to the end.
-      const getSortValue = (content: string): number | string | null => {
-        if (!content) {
-          return null;
-        }
-        if (compareAsDate) {
-          return parseDate(content)?.getTime() ?? null;
-        }
-        if (compareAsCurrency) {
-          return parseCurrency(content);
-        }
-        if (compareAsIP) {
-          return parseIPv4(content);
-        }
-        if (compareAsNumber) {
-          const num = parseFloat(content);
-          return isNaN(num) ? null : num;
-        }
-        return content;
-      };
-
-      // Sort rows based on column at index. The comparator is direction-aware
-      // rather than reversing afterwards, so the sort stays stable in both
-      // directions — equal cells keep their prior order, which lets sorts be
-      // chained to build a multi-key order (e.g. sort by IP, then by VLAN).
-      const directionMultiplier = direction === "desc" ? -1 : 1;
-      rows.sort((a, b) => {
-        const aValue = getSortValue(getCellContent(a));
-        const bValue = getSortValue(getCellContent(b));
-
-        // empty or non-matching cells always go to the end, regardless of direction
-        if (aValue === null) {
-          return bValue === null ? 0 : 1;
-        }
-        if (bValue === null) {
-          return -1;
-        }
-
-        const result =
-          typeof aValue === "string"
-            ? aValue.localeCompare(bValue as string)
-            : aValue - (bValue as number);
-        return directionMultiplier * result;
-      });
+      sortItemsByColumnText(rows, getCellContent, direction);
 
       // check if column data changed, if not then do not replace table
       if (columnData.join() === rows.map(getCellContent).join()) {
@@ -564,6 +589,102 @@ export function sortTable({
       restoreColumnSelection(tr, rect.tableStart, index);
       dispatch(tr.scrollIntoView());
     }
+    return true;
+  };
+}
+
+/**
+ * Permanently sorts the body rows of the table at a specific document position
+ * by column text value (ascending/descending) or cell background color. Keeps
+ * leading header rows fixed and moves rowspan-linked row groups together.
+ *
+ * Replaces only the body rows inside the table node so the table position,
+ * header DOM anchor, open filter menu, and local filters stay intact.
+ *
+ * @param params target table position, column index, sort direction, and optional color.
+ * @returns the ProseMirror command.
+ */
+export function sortTableAtPosition({
+  pos,
+  index,
+  direction,
+  color,
+}: {
+  pos: number;
+  index: number;
+  direction: TableSortDirection;
+  color?: string;
+}): Command {
+  return (state, dispatch) => {
+    const table = state.doc.nodeAt(pos);
+    if (!table || table.type.spec.tableRole !== "table") {
+      return false;
+    }
+
+    const map = TableMap.get(table);
+    if (index < 0 || index >= map.width) {
+      return false;
+    }
+
+    const { headerRows, bodyGroups } = getTableRowGroups(table);
+    if (bodyGroups.length <= 1) {
+      return true;
+    }
+
+    const entries = bodyGroups.map((group) => {
+      const cell = table.nodeAt(map.map[group.start * map.width + index]);
+      return {
+        group,
+        content: cell?.textContent ?? "",
+        color: cell ? normalizeCellColor(getCellBackgroundColor(cell)) : "",
+      };
+    });
+
+    if (direction === TableSortDirection.Color) {
+      const targetColor = normalizeCellColor(color);
+      entries.sort((a, b) => {
+        const aMatch = a.color === targetColor ? 0 : 1;
+        const bMatch = b.color === targetColor ? 0 : 1;
+        if (aMatch !== bMatch) {
+          return aMatch - bMatch;
+        }
+        return a.group.start - b.group.start;
+      });
+    } else {
+      sortItemsByColumnText(
+        entries,
+        (entry) => entry.content,
+        direction === TableSortDirection.Desc ? "desc" : "asc"
+      );
+    }
+
+    const sortedRowIndices: number[] = [];
+    for (const entry of entries) {
+      for (let row = entry.group.start; row <= entry.group.end; row++) {
+        sortedRowIndices.push(row);
+      }
+    }
+
+    const isUnchanged = sortedRowIndices.every(
+      (rowIndex, idx) => rowIndex === headerRows + idx
+    );
+    if (isUnchanged) {
+      return true;
+    }
+
+    if (dispatch) {
+      let bodyStart = pos + 1;
+      for (let row = 0; row < headerRows; row++) {
+        bodyStart += table.child(row).nodeSize;
+      }
+      const bodyEnd = pos + table.nodeSize - 1;
+      const sortedBodyRows = sortedRowIndices.map((rowIndex) =>
+        table.child(rowIndex)
+      );
+      const tr = state.tr.replaceWith(bodyStart, bodyEnd, sortedBodyRows);
+      dispatch(tr.scrollIntoView());
+    }
+
     return true;
   };
 }

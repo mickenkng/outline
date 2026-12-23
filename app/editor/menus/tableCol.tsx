@@ -9,8 +9,6 @@ import {
   TableHeaderColumnIcon,
   TableMergeCellsIcon,
   TableSplitCellsIcon,
-  SortAscendingIcon,
-  SortDescendingIcon,
   TableColumnsDistributeIcon,
 } from "outline-icons";
 import { CellSelection, selectedRect } from "prosemirror-tables";
@@ -21,7 +19,6 @@ import {
   getCellsInColumn,
   getCellsInSelectedColumns,
   isMergedCellSelection,
-  tableHasRowspan,
 } from "@shared/editor/queries/table";
 import { t } from "i18next";
 import type {
@@ -132,25 +129,6 @@ export default function tableColMenuItems(ctx: SelectionContext): MenuItem[] {
           icon: <AlignRightIcon />,
           attrs: { index, alignment: "right" },
           active: () => isAlignment("right"),
-        },
-      ],
-    },
-    {
-      label: t("Sort"),
-      icon: <SortAscendingIcon />,
-      disabled: tableHasRowspan(state),
-      children: [
-        {
-          name: "sortTable",
-          label: t("Sort ascending"),
-          attrs: { index, direction: "asc" },
-          icon: <SortAscendingIcon />,
-        },
-        {
-          name: "sortTable",
-          label: t("Sort descending"),
-          attrs: { index, direction: "desc" },
-          icon: <SortDescendingIcon />,
         },
       ],
     },

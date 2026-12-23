@@ -254,7 +254,12 @@ export class DragTarget {
     }
     let found = false;
     node.forEach((child) => {
-      if (child.type.name === "image" && child.attrs.layoutClass) {
+      if (
+        child.type.name === "image" &&
+        (child.attrs.layoutClass === "left-50" ||
+          child.attrs.layoutClass === "right-50" ||
+          child.attrs.layoutClass === "full-width")
+      ) {
         found = true;
       }
     });

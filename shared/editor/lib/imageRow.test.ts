@@ -1,10 +1,15 @@
 import { schema } from "../../test/editor";
 import {
   fitRowImageWidths,
-  getCenteredImageRow,
+  getBlockImageAlignment,
+  getImageRow,
+  getImageRowAlignment,
+  getImageRowClassName,
   getMaxRowImageWidth,
   IMAGE_ROW_GAP,
-  isCenteredImage,
+  isBlockImage,
+  isWrapLayout,
+  layoutClassForBlockAlignment,
   MIN_ROW_IMAGE_WIDTH,
 } from "./imageRow";
 
@@ -17,42 +22,72 @@ const img = (attrs: Record<string, unknown> = {}) =>
   });
 
 describe("imageRow", () => {
-  describe("isCenteredImage", () => {
-    it("returns true for default centered images", () => {
-      expect(isCenteredImage(img())).toBe(true);
+  describe("isBlockImage", () => {
+    it("returns true for Break text images (centered, block-left, block-right)", () => {
+      expect(isBlockImage(img())).toBe(true);
+      expect(isBlockImage(img({ layoutClass: "block-left" }))).toBe(true);
+      expect(isBlockImage(img({ layoutClass: "block-right" }))).toBe(true);
     });
 
-    it("returns false for floated, full-width, and inline icon images", () => {
-      expect(isCenteredImage(img({ layoutClass: "left-50" }))).toBe(false);
-      expect(isCenteredImage(img({ layoutClass: "right-50" }))).toBe(false);
-      expect(isCenteredImage(img({ layoutClass: "full-width" }))).toBe(false);
-      expect(isCenteredImage(img({ width: 32, height: 32 }))).toBe(false);
+    it("returns false for Wrap text (floated), full-width, and inline icon images", () => {
+      expect(isBlockImage(img({ layoutClass: "left-50" }))).toBe(false);
+      expect(isBlockImage(img({ layoutClass: "right-50" }))).toBe(false);
+      expect(isBlockImage(img({ layoutClass: "full-width" }))).toBe(false);
+      expect(isBlockImage(img({ width: 32, height: 32 }))).toBe(false);
     });
   });
 
-  describe("getCenteredImageRow", () => {
-    it("returns items for 2+ centered images with optional whitespace between them", () => {
+  describe("layout mode helpers", () => {
+    it("identifies Wrap text layouts and maps Break text alignments", () => {
+      expect(isWrapLayout("left-50")).toBe(true);
+      expect(isWrapLayout("right-50")).toBe(true);
+      expect(isWrapLayout("block-left")).toBe(false);
+      expect(isWrapLayout(null)).toBe(false);
+
+      expect(getBlockImageAlignment("block-left")).toBe("left");
+      expect(getBlockImageAlignment("block-right")).toBe("right");
+      expect(getBlockImageAlignment(null)).toBe("center");
+
+      expect(layoutClassForBlockAlignment("left")).toBe("block-left");
+      expect(layoutClassForBlockAlignment("right")).toBe("block-right");
+      expect(layoutClassForBlockAlignment("center")).toBeNull();
+
+      expect(getImageRowClassName("left")).toBe("image-row image-row-left");
+      expect(getImageRowClassName("center")).toBe("image-row");
+      expect(getImageRowClassName("right")).toBe("image-row image-row-right");
+    });
+  });
+
+  describe("getImageRow", () => {
+    it("returns items for 2+ Break text images with optional whitespace between them", () => {
       const p = schema.nodes.paragraph.create(null, [
-        img({ src: "/a.png" }),
+        img({ src: "/a.png", layoutClass: "block-left" }),
         schema.text(" "),
-        img({ src: "/b.png" }),
+        img({ src: "/b.png", layoutClass: "block-left" }),
       ]);
-      const row = getCenteredImageRow(p, 0);
+      const row = getImageRow(p, 0);
       expect(row).toHaveLength(2);
       expect(row?.[0].pos).toBe(1);
       expect(row?.[1].pos).toBe(4);
+      expect(getImageRowAlignment(row!)).toBe("left");
     });
 
-    it("returns null for a single centered image or paragraphs with text", () => {
+    it("returns null for a single image, wrapped images, or paragraphs with text", () => {
       const single = schema.nodes.paragraph.create(null, [img()]);
-      expect(getCenteredImageRow(single, 0)).toBeNull();
+      expect(getImageRow(single, 0)).toBeNull();
+
+      const wrapped = schema.nodes.paragraph.create(null, [
+        img({ layoutClass: "left-50" }),
+        img({ layoutClass: "left-50" }),
+      ]);
+      expect(getImageRow(wrapped, 0)).toBeNull();
 
       const withText = schema.nodes.paragraph.create(null, [
         img(),
         schema.text("hello"),
         img(),
       ]);
-      expect(getCenteredImageRow(withText, 0)).toBeNull();
+      expect(getImageRow(withText, 0)).toBeNull();
     });
   });
 

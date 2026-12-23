@@ -8,6 +8,7 @@ import {
   MAX_RECREATE_COMPLEXITY,
   recreateTransform,
 } from "../lib/prosemirror-recreate-transform";
+import { stopCapturingUndo } from "../lib/multiplayer";
 import { findBlockInsertPos } from "../queries/findBlockInsertPos";
 import uploadPlaceholderPlugin, {
   findPlaceholder,
@@ -217,6 +218,7 @@ const insertFiles = async function (
           ...upload.attrs,
           [getUrlAttr(type)]: src,
         });
+        stopCapturingUndo(view.state);
         view.dispatch(
           view.state.tr
             .replaceWith(from, to || from, node)

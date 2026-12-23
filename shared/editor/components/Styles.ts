@@ -1195,6 +1195,40 @@ th .image .${EditorStyleHelper.imageWrapper} img {
   }
 }
 
+.image-block-left {
+  text-align: left;
+  clear: both;
+
+  .${EditorStyleHelper.imageWrapper} {
+    margin-left: 0;
+    margin-right: auto;
+  }
+
+  .${EditorStyleHelper.imageCaption} {
+    width: var(--image-width, 100%);
+    max-width: 100%;
+    margin-left: 0 !important;
+    margin-right: auto !important;
+  }
+}
+
+.image-block-right {
+  text-align: right;
+  clear: both;
+
+  .${EditorStyleHelper.imageWrapper} {
+    margin-left: auto;
+    margin-right: 0;
+  }
+
+  .${EditorStyleHelper.imageCaption} {
+    width: var(--image-width, 100%);
+    max-width: 100%;
+    margin-left: auto !important;
+    margin-right: 0 !important;
+  }
+}
+
 .image-right-50 {
   float: right;
   margin-left: 2em;
@@ -1267,10 +1301,10 @@ th .image .${EditorStyleHelper.imageWrapper} img {
   cursor: col-resize;
 }
 
-.ProseMirror-hideselection *::selection {
+.ProseMirror-hideselection *:not(.${EditorStyleHelper.imageCaption})::selection {
   background: transparent;
 }
-.ProseMirror-hideselection *::-moz-selection {
+.ProseMirror-hideselection *:not(.${EditorStyleHelper.imageCaption})::-moz-selection {
   background: transparent;
 }
 .ProseMirror-hideselection {
@@ -1333,7 +1367,7 @@ img.ProseMirror-separator:has(+ .component-image) {
   position: absolute;
 }
 
-// Centered multi-image rows decorated by ImageRowPlugin, with a static-HTML
+// Break text multi-image rows decorated by ImageRowPlugin, with a static-HTML
 // fallback for exported documents.
 p.image-row,
 p:has(
@@ -1347,6 +1381,16 @@ p:has(
   gap: 12px;
   white-space: normal;
   max-width: 100%;
+
+  &.image-row-left,
+  &:has(> .image.image-block-left ~ .image.image-block-left) {
+    justify-content: flex-start;
+  }
+
+  &.image-row-right,
+  &:has(> .image.image-block-right ~ .image.image-block-right) {
+    justify-content: flex-end;
+  }
 
   > img.ProseMirror-separator {
     position: absolute;
@@ -1377,6 +1421,22 @@ p:has(
     max-width: 100%;
   }
 
+  .image-block-left,
+  .image-block-right {
+    text-align: center;
+
+    .${EditorStyleHelper.imageWrapper} {
+      margin-left: auto;
+      margin-right: auto;
+    }
+
+    .${EditorStyleHelper.imageCaption} {
+      width: 100%;
+      margin: 0 auto !important;
+      text-align: center;
+    }
+  }
+
   .${EditorStyleHelper.imageWrapper},
   .${EditorStyleHelper.imageWrapper} img,
   > .image > img {
@@ -1388,6 +1448,56 @@ p:has(
     min-width: 0;
     width: 100%;
     white-space: pre-wrap;
+  }
+}
+
+.ProseMirror[contenteditable="true"] {
+  p.image-row,
+  .image:not(.image-icon, .image-left-50, .image-right-50, .image-full-width) {
+    cursor: text;
+
+    .${EditorStyleHelper.imageWrapper} {
+      cursor: default;
+    }
+  }
+}
+
+@keyframes imageRowCaretBlink {
+  0%, 49% {
+    opacity: 1;
+  }
+  50%, 100% {
+    opacity: 0;
+  }
+}
+
+.ProseMirror[contenteditable="true"].ProseMirror-focused {
+  p:has(> .component-image.image-row-caret-target) {
+    caret-color: transparent;
+  }
+
+  .component-image.image-row-caret-target {
+    &[data-caret-side="left"] .${EditorStyleHelper.imageWrapper}::before,
+    &[data-caret-side="right"] .${EditorStyleHelper.imageWrapper}::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      border-radius: 1px;
+      background: ${props.theme.accent};
+      pointer-events: none;
+      z-index: 10;
+      animation: imageRowCaretBlink 1s step-end infinite;
+    }
+
+    &[data-caret-side="left"] .${EditorStyleHelper.imageWrapper}::before {
+      left: -7px;
+    }
+
+    &[data-caret-side="right"] .${EditorStyleHelper.imageWrapper}::after {
+      right: -7px;
+    }
   }
 }
 
@@ -1408,11 +1518,11 @@ p:has(
   }
 
   &[data-drop-side="left"] .${EditorStyleHelper.imageWrapper}::before {
-    left: -8px;
+    left: -7.5px;
   }
 
   &[data-drop-side="right"] .${EditorStyleHelper.imageWrapper}::after {
-    right: -8px;
+    right: -7.5px;
   }
 }
 
@@ -1449,6 +1559,10 @@ p:empty:has(+ .image-left-50, + .image-right-50),
   margin: 0 auto !important;
   width: 100%;
   max-width: 100vw;
+
+  &:focus {
+    caret-color: ${props.theme.text} !important;
+  }
 }
 
 .ProseMirror[contenteditable="false"] {

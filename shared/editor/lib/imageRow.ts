@@ -15,12 +15,15 @@ export const MIN_ROW_IMAGE_WIDTH = 64;
 /** Fallback editor content width when DOM measurement is unavailable. */
 export const DEFAULT_IMAGE_ROW_PAGE_WIDTH = 720;
 
+/** Horizontal alignment for images and multi-image rows in Break text mode. */
+export type ImageRowAlignment = "left" | "center" | "right";
+
 export interface ImageRowItem {
   /** The image ProseMirror node. */
   node: ProsemirrorNode;
   /** Absolute document position of the image node. */
   pos: number;
-  /** Zero-based index of the image within the centered row. */
+  /** Zero-based index of the image within the row. */
   index: number;
 }
 
@@ -39,18 +42,96 @@ export interface ImageRowSizeOutput {
 }
 
 /**
- * Returns true if the node is a centered (default-aligned) non-icon image that
- * can participate in a centered image row.
+ * Returns true if the layoutClass represents a Wrap text (floated) image.
+ *
+ * @param layoutClass the image node's layoutClass attribute.
+ * @returns true when the image floats left or right with text alongside it.
+ */
+export function isWrapLayout(layoutClass?: string | null): boolean {
+  return layoutClass === "left-50" || layoutClass === "right-50";
+}
+
+/**
+ * Returns true if the layoutClass represents a Break text (vertical block)
+ * image that can be aligned left, centered, or right and participate in an
+ * image row.
+ *
+ * @param layoutClass the image node's layoutClass attribute.
+ * @returns true when the layout is Break text (left, center, or right).
+ */
+export function isBlockImageLayout(layoutClass?: string | null): boolean {
+  return (
+    !layoutClass ||
+    layoutClass === "block-left" ||
+    layoutClass === "block-right"
+  );
+}
+
+/**
+ * Maps a Break text layoutClass to its horizontal alignment.
+ *
+ * @param layoutClass the image node's layoutClass attribute.
+ * @returns "left", "right", or "center".
+ */
+export function getBlockImageAlignment(
+  layoutClass?: string | null
+): ImageRowAlignment {
+  if (layoutClass === "block-left") {
+    return "left";
+  }
+  if (layoutClass === "block-right") {
+    return "right";
+  }
+  return "center";
+}
+
+/**
+ * Maps a Break text alignment to its stored layoutClass value.
+ *
+ * @param alignment the desired horizontal alignment.
+ * @returns "block-left", "block-right", or null for centered.
+ */
+export function layoutClassForBlockAlignment(
+  alignment: ImageRowAlignment
+): string | null {
+  if (alignment === "left") {
+    return "block-left";
+  }
+  if (alignment === "right") {
+    return "block-right";
+  }
+  return null;
+}
+
+/**
+ * Returns the CSS class list for a decorated image row paragraph.
+ *
+ * @param alignment the row's horizontal alignment.
+ * @returns space-separated class names for the paragraph decoration.
+ */
+export function getImageRowClassName(alignment: ImageRowAlignment): string {
+  if (alignment === "left") {
+    return "image-row image-row-left";
+  }
+  if (alignment === "right") {
+    return "image-row image-row-right";
+  }
+  return "image-row";
+}
+
+/**
+ * Returns true if the node is a Break text (vertical block) non-icon image
+ * that can participate in a multi-image row (left, center, or right aligned).
  *
  * @param node the ProseMirror node to inspect.
- * @returns true if the node is a centered image.
+ * @returns true if the node is a Break text block image.
  */
-export function isCenteredImage(node: ProsemirrorNode): boolean {
+export function isBlockImage(node: ProsemirrorNode): boolean {
   if (node.type.name !== "image") {
     return false;
   }
 
-  if (node.attrs.layoutClass) {
+  if (!isBlockImageLayout(node.attrs.layoutClass)) {
     return false;
   }
 
@@ -71,15 +152,15 @@ export function isCenteredImage(node: ProsemirrorNode): boolean {
 }
 
 /**
- * Inspects a paragraph node and returns its centered images when the paragraph
- * forms a centered multi-image row (2 or more centered images, with only
- * optional whitespace text nodes alongside them).
+ * Inspects a paragraph node and returns its Break text images when the
+ * paragraph contains 1 or more Break text images and only optional whitespace
+ * text nodes alongside them.
  *
  * @param paragraph the paragraph node to inspect.
  * @param paragraphPos the absolute document position of the paragraph node.
- * @returns the row items in document order, or null if not a centered image row.
+ * @returns the image items in document order, or null if not a Break text image paragraph.
  */
-export function getCenteredImageRow(
+export function getBlockImageParagraphItems(
   paragraph: ProsemirrorNode,
   paragraphPos: number
 ): ImageRowItem[] | null {
@@ -95,7 +176,7 @@ export function getCenteredImageRow(
       return;
     }
 
-    if (isCenteredImage(child)) {
+    if (isBlockImage(child)) {
       items.push({
         node: child,
         pos: paragraphPos + 1 + offset,
@@ -111,11 +192,38 @@ export function getCenteredImageRow(
     valid = false;
   });
 
-  if (!valid || items.length < 2) {
+  if (!valid || items.length === 0) {
     return null;
   }
 
   return items;
+}
+
+/**
+ * Inspects a paragraph node and returns its Break text images when the
+ * paragraph forms a multi-image row (2 or more Break text images, with only
+ * optional whitespace text nodes alongside them).
+ *
+ * @param paragraph the paragraph node to inspect.
+ * @param paragraphPos the absolute document position of the paragraph node.
+ * @returns the row items in document order, or null if not an image row.
+ */
+export function getImageRow(
+  paragraph: ProsemirrorNode,
+  paragraphPos: number
+): ImageRowItem[] | null {
+  const items = getBlockImageParagraphItems(paragraph, paragraphPos);
+  return items && items.length >= 2 ? items : null;
+}
+
+/**
+ * Returns the horizontal alignment of an image row based on its leading image.
+ *
+ * @param row the image row items.
+ * @returns "left", "center", or "right".
+ */
+export function getImageRowAlignment(row: ImageRowItem[]): ImageRowAlignment {
+  return getBlockImageAlignment(row[0]?.node.attrs.layoutClass);
 }
 
 /**

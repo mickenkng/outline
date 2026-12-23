@@ -22,7 +22,8 @@ import { contentWidth } from "../lib/contentWidth";
 import {
   DEFAULT_IMAGE_ROW_PAGE_WIDTH,
   fitRowImageWidths,
-  getCenteredImageRow,
+  getImageRow,
+  isWrapLayout,
 } from "../lib/imageRow";
 import type { MarkdownSerializerState } from "../lib/markdown/serializer";
 import { EditorStyleHelper } from "../styles/EditorStyleHelper";
@@ -38,6 +39,12 @@ import { commentedImagePlugin } from "../plugins/CommentedImagePlugin";
 import { imageRowPlugin, imageRowPluginKey } from "../plugins/ImageRowPlugin";
 
 const imageSizeRegex = /\s=(\d+)?x(\d+)?$/;
+
+const imageLayoutTokenRegex =
+  /(?:^|\s)(right-50|left-50|full-width|block-left|block-right)(?=\s|$)/;
+
+const domLayoutClassRegex =
+  /\bimage-(right-50|left-50|full-width|block-left|block-right)\b/;
 
 // Token that encodes the image `source` attribute inside the markdown title.
 // The title already carries layoutClass and size; this prefix is stripped on
@@ -73,18 +80,17 @@ const parseTitleAttribute = (tokenTitle: string): TitleAttributes => {
     tokenTitle = tokenTitle.replace(sourceMatch[0], "");
   }
 
-  ["right-50", "left-50", "full-width"].map((className) => {
-    if (tokenTitle.includes(className)) {
-      attributes.layoutClass = className;
-      tokenTitle = tokenTitle.replace(className, "");
-    }
-  });
-
-  const match = tokenTitle.match(imageSizeRegex);
-  if (match) {
-    attributes.width = match[1] ? parseInt(match[1], 10) : undefined;
-    attributes.height = match[2] ? parseInt(match[2], 10) : undefined;
+  const sizeMatch = tokenTitle.match(imageSizeRegex);
+  if (sizeMatch) {
+    attributes.width = sizeMatch[1] ? parseInt(sizeMatch[1], 10) : undefined;
+    attributes.height = sizeMatch[2] ? parseInt(sizeMatch[2], 10) : undefined;
     tokenTitle = tokenTitle.replace(imageSizeRegex, "");
+  }
+
+  const layoutMatch = tokenTitle.match(imageLayoutTokenRegex);
+  if (layoutMatch) {
+    attributes.layoutClass = layoutMatch[1];
+    tokenTitle = tokenTitle.replace(layoutMatch[0], " ").trim();
   }
 
   attributes.title = tokenTitle || undefined;
@@ -194,7 +200,7 @@ export default class Image extends SimpleImage {
 
             const className = dom.className;
             const layoutClassMatched =
-              className && className.match(/image-(.*)$/);
+              className && className.match(domLayoutClassRegex);
             const layoutClass = layoutClassMatched
               ? layoutClassMatched[1]
               : null;
@@ -335,23 +341,71 @@ export default class Image extends SimpleImage {
               // ProseMirror lets the browser snapshot the dragged node's DOM as
               // the drag image. For images that DOM includes the caption area and
               // padding, which renders as a large white box around the image.
-              // Substitute the image element so the drag ghost is tight to it.
+              // Passing the <img> element directly to setDragImage causes browsers
+              // to use its natural bitmap dimensions rather than its rendered size
+              // in the document, so wrap a cloned <img> in a sized container div.
               if (
                 !(event.target instanceof HTMLElement) ||
                 !event.dataTransfer
               ) {
                 return false;
               }
-              const image = event.target
-                .closest(`.component-${this.name}`)
-                ?.querySelector("img");
-              if (image) {
-                const rect = image.getBoundingClientRect();
-                event.dataTransfer.setDragImage(
-                  image,
-                  event.clientX - rect.left,
-                  event.clientY - rect.top
-                );
+              const component = event.target.closest(`.component-${this.name}`);
+              const image =
+                component?.querySelector<HTMLImageElement>(
+                  `img.${EditorStyleHelper.imageHandle}`
+                ) ?? component?.querySelector("img");
+              if (!image) {
+                return false;
+              }
+
+              const rect = image.getBoundingClientRect();
+              const width = Math.round(rect.width);
+              const height = Math.round(rect.height);
+              if (width <= 0 || height <= 0) {
+                return false;
+              }
+
+              const ghost = document.createElement("div");
+              ghost.style.position = "fixed";
+              ghost.style.top = "0";
+              ghost.style.left = "0";
+              ghost.style.width = `${width}px`;
+              ghost.style.height = `${height}px`;
+              ghost.style.zIndex = "-1";
+              ghost.style.pointerEvents = "none";
+              ghost.style.overflow = "hidden";
+              ghost.style.borderRadius = getComputedStyle(image).borderRadius;
+
+              const clone = image.cloneNode(false) as HTMLImageElement;
+              clone.style.display = "block";
+              clone.style.width = `${width}px`;
+              clone.style.height = `${height}px`;
+              clone.style.maxWidth = "none";
+              clone.style.maxHeight = "none";
+              clone.style.margin = "0";
+              clone.style.opacity = "1";
+
+              ghost.appendChild(clone);
+              document.body.appendChild(ghost);
+
+              const offsetX = Math.max(
+                0,
+                Math.min(width, Math.round(event.clientX - rect.left))
+              );
+              const offsetY = Math.max(
+                0,
+                Math.min(height, Math.round(event.clientY - rect.top))
+              );
+              event.dataTransfer.setDragImage(ghost, offsetX, offsetY);
+
+              const cleanup = () => {
+                ghost.remove();
+              };
+              if (typeof requestAnimationFrame === "function") {
+                requestAnimationFrame(cleanup);
+              } else {
+                setTimeout(cleanup, 0);
               }
               return false;
             },
@@ -649,30 +703,199 @@ export default class Image extends SimpleImage {
 
         return true;
       },
+      setImageBreakText: (): Command => (state, dispatch) => {
+        if (!(state.selection instanceof NodeSelection)) {
+          return false;
+        }
+        const { node, from } = state.selection;
+        if (node.type.name !== "image") {
+          return false;
+        }
+
+        const current = node.attrs.layoutClass as string | null | undefined;
+        let nextLayoutClass: string | null;
+        if (current === "left-50") {
+          nextLayoutClass = "block-left";
+        } else if (current === "right-50") {
+          nextLayoutClass = "block-right";
+        } else if (current === "full-width") {
+          nextLayoutClass = null;
+        } else {
+          return true;
+        }
+
+        const attrs = {
+          ...node.attrs,
+          title: null,
+          layoutClass: nextLayoutClass,
+        };
+        if (dispatch) {
+          const tr = state.tr.setNodeMarkup(from, undefined, attrs);
+          dispatch(tr.setSelection(NodeSelection.create(tr.doc, from)));
+        }
+        return true;
+      },
+      setImageWrapText: (): Command => (state, dispatch) => {
+        if (!(state.selection instanceof NodeSelection)) {
+          return false;
+        }
+        const { node, from, $from } = state.selection;
+        if (node.type.name !== "image") {
+          return false;
+        }
+
+        const current = node.attrs.layoutClass as string | null | undefined;
+        if (isWrapLayout(current)) {
+          return true;
+        }
+
+        const nextLayoutClass =
+          current === "block-right" ? "right-50" : "left-50";
+
+        // When switching an image inside a multi-image row to Wrap text, move
+        // it into its own paragraph right after the row so the remaining images
+        // stay intact as a Break text row/image.
+        const row =
+          $from.depth >= 1 && $from.parent.type.name === "paragraph"
+            ? getImageRow($from.parent, $from.before())
+            : null;
+        if (row && row.some((item) => item.pos === from)) {
+          if (dispatch) {
+            const paragraphPos = $from.before();
+            const paragraphEnd = $from.after();
+            const remainingNodes = row
+              .filter((item) => item.pos !== from)
+              .map((item) => item.node);
+            const wrappedNode = node.type.create(
+              { ...node.attrs, title: null, layoutClass: nextLayoutClass },
+              node.content,
+              node.marks
+            );
+            const remainingParagraph = $from.parent.type.create(
+              $from.parent.attrs,
+              remainingNodes
+            );
+            const wrappedParagraph = $from.parent.type.create({}, wrappedNode);
+
+            const tr = state.tr.replaceWith(paragraphPos, paragraphEnd, [
+              remainingParagraph,
+              wrappedParagraph,
+            ]);
+            const nextPos = paragraphPos + remainingParagraph.nodeSize + 1;
+            dispatch(
+              tr
+                .setSelection(NodeSelection.create(tr.doc, nextPos))
+                .scrollIntoView()
+            );
+          }
+          return true;
+        }
+
+        const attrs = {
+          ...node.attrs,
+          title: null,
+          layoutClass: nextLayoutClass,
+        };
+        if (dispatch) {
+          const tr = state.tr.setNodeMarkup(from, undefined, attrs);
+          dispatch(tr.setSelection(NodeSelection.create(tr.doc, from)));
+        }
+        return true;
+      },
       alignRight: (): Command => (state, dispatch) => {
         if (!(state.selection instanceof NodeSelection)) {
           return false;
         }
-        const attrs = {
-          ...state.selection.node.attrs,
-          title: null,
-          layoutClass: "right-50",
-        };
-        const { selection } = state;
-        dispatch?.(state.tr.setNodeMarkup(selection.from, undefined, attrs));
+        const { node, from, $from } = state.selection;
+        if (node.type.name !== "image") {
+          return false;
+        }
+
+        if (isWrapLayout(node.attrs.layoutClass)) {
+          const attrs = {
+            ...node.attrs,
+            title: null,
+            layoutClass: "right-50",
+          };
+          if (dispatch) {
+            const tr = state.tr.setNodeMarkup(from, undefined, attrs);
+            dispatch(tr.setSelection(NodeSelection.create(tr.doc, from)));
+          }
+          return true;
+        }
+
+        const row =
+          $from.depth >= 1 && $from.parent.type.name === "paragraph"
+            ? getImageRow($from.parent, $from.before())
+            : null;
+        if (dispatch) {
+          const tr = state.tr;
+          if (row && row.some((item) => item.pos === from)) {
+            row.forEach((item) => {
+              tr.setNodeMarkup(item.pos, undefined, {
+                ...item.node.attrs,
+                title: null,
+                layoutClass: "block-right",
+              });
+            });
+            tr.setMeta(imageRowPluginKey, { skipNormalize: true });
+          } else {
+            tr.setNodeMarkup(from, undefined, {
+              ...node.attrs,
+              title: null,
+              layoutClass: "block-right",
+            });
+          }
+          dispatch(tr.setSelection(NodeSelection.create(tr.doc, from)));
+        }
         return true;
       },
       alignLeft: (): Command => (state, dispatch) => {
         if (!(state.selection instanceof NodeSelection)) {
           return false;
         }
-        const attrs = {
-          ...state.selection.node.attrs,
-          title: null,
-          layoutClass: "left-50",
-        };
-        const { selection } = state;
-        dispatch?.(state.tr.setNodeMarkup(selection.from, undefined, attrs));
+        const { node, from, $from } = state.selection;
+        if (node.type.name !== "image") {
+          return false;
+        }
+
+        if (isWrapLayout(node.attrs.layoutClass)) {
+          const attrs = {
+            ...node.attrs,
+            title: null,
+            layoutClass: "left-50",
+          };
+          if (dispatch) {
+            const tr = state.tr.setNodeMarkup(from, undefined, attrs);
+            dispatch(tr.setSelection(NodeSelection.create(tr.doc, from)));
+          }
+          return true;
+        }
+
+        const row =
+          $from.depth >= 1 && $from.parent.type.name === "paragraph"
+            ? getImageRow($from.parent, $from.before())
+            : null;
+        if (dispatch) {
+          const tr = state.tr;
+          if (row && row.some((item) => item.pos === from)) {
+            row.forEach((item) => {
+              tr.setNodeMarkup(item.pos, undefined, {
+                ...item.node.attrs,
+                title: null,
+                layoutClass: "block-left",
+              });
+            });
+            tr.setMeta(imageRowPluginKey, { skipNormalize: true });
+          } else {
+            tr.setNodeMarkup(from, undefined, {
+              ...node.attrs,
+              title: null,
+              layoutClass: "block-left",
+            });
+          }
+          dispatch(tr.setSelection(NodeSelection.create(tr.doc, from)));
+        }
         return true;
       },
       alignFullWidth: (): Command => (state, dispatch) => {
@@ -696,9 +919,33 @@ export default class Image extends SimpleImage {
         if (!(state.selection instanceof NodeSelection)) {
           return false;
         }
-        const attrs = { ...state.selection.node.attrs, layoutClass: null };
-        const { selection } = state;
-        dispatch?.(state.tr.setNodeMarkup(selection.from, undefined, attrs));
+        const { node, from, $from } = state.selection;
+        if (node.type.name !== "image") {
+          return false;
+        }
+
+        const row =
+          $from.depth >= 1 && $from.parent.type.name === "paragraph"
+            ? getImageRow($from.parent, $from.before())
+            : null;
+        if (dispatch) {
+          const tr = state.tr;
+          if (row && row.some((item) => item.pos === from)) {
+            row.forEach((item) => {
+              tr.setNodeMarkup(item.pos, undefined, {
+                ...item.node.attrs,
+                layoutClass: null,
+              });
+            });
+            tr.setMeta(imageRowPluginKey, { skipNormalize: true });
+          } else {
+            tr.setNodeMarkup(from, undefined, {
+              ...node.attrs,
+              layoutClass: null,
+            });
+          }
+          dispatch(tr.setSelection(NodeSelection.create(tr.doc, from)));
+        }
         return true;
       },
       addImageToRow: (): Command => (state) => {
@@ -726,7 +973,7 @@ export default class Image extends SimpleImage {
             onFileUploadStop,
             onNotice,
             attrs: {
-              layoutClass: null,
+              layoutClass: node.attrs.layoutClass ?? null,
             },
           });
         };
@@ -747,7 +994,7 @@ export default class Image extends SimpleImage {
             return false;
           }
 
-          const row = getCenteredImageRow($from.parent, $from.before());
+          const row = getImageRow($from.parent, $from.before());
           if (!row) {
             return false;
           }
@@ -800,9 +1047,7 @@ export default class Image extends SimpleImage {
           const { selection } = state;
           const { $from } = selection;
           const row =
-            $from.depth >= 1
-              ? getCenteredImageRow($from.parent, $from.before())
-              : null;
+            $from.depth >= 1 ? getImageRow($from.parent, $from.before()) : null;
 
           if (row) {
             const pinnedIndex = row.findIndex(

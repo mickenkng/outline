@@ -12,6 +12,7 @@ import { isInternalUrl } from "../../utils/urls";
 import type { Options } from "../commands/insertFiles";
 import insertFiles from "../commands/insertFiles";
 import FileHelper from "../lib/FileHelper";
+import { getBlockImageParagraphItems } from "../lib/imageRow";
 import uploadPlaceholder, { findPlaceholder } from "../lib/uploadPlaceholder";
 
 export class UploadPlugin extends Plugin {
@@ -76,12 +77,36 @@ export class UploadPlugin extends Plugin {
               view.dispatch(view.state.tr.deleteSelection());
             }
 
+            const nextSelection = view.state.selection;
+            let inheritedLayoutClass: string | null | undefined;
+            if (
+              nextSelection.$from.depth >= 1 &&
+              nextSelection.$from.parent.type.name === "paragraph"
+            ) {
+              const rowItems = getBlockImageParagraphItems(
+                nextSelection.$from.parent,
+                nextSelection.$from.before()
+              );
+              if (rowItems) {
+                inheritedLayoutClass =
+                  rowItems[0].node.attrs.layoutClass ?? null;
+              }
+            }
+
             void insertFiles(
               view,
               event,
-              view.state.selection.from,
+              nextSelection.from,
               files,
-              options
+              inheritedLayoutClass !== undefined
+                ? {
+                    ...options,
+                    attrs: {
+                      ...options.attrs,
+                      layoutClass: inheritedLayoutClass,
+                    },
+                  }
+                : options
             );
             return true;
           },

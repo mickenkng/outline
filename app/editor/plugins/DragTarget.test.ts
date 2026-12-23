@@ -51,15 +51,36 @@ describe("DragTarget.resolvePos", () => {
     expect(DragTarget.resolvePos(state, 6)).toBeNull();
   });
 
-  it("returns null for a paragraph that holds a layout image", () => {
-    const image = schema.nodes.image.create({
+  it("returns null for floated or full-width images, but resolves Break text aligned images", () => {
+    const fullWidthImage = schema.nodes.image.create({
       src: "https://example.com/image.png",
       layoutClass: "full-width",
     });
-    const state = createEditorState(
-      doc([p("one"), schema.nodes.paragraph.create(null, image)])
+    const fullWidthState = createEditorState(
+      doc([p("one"), schema.nodes.paragraph.create(null, fullWidthImage)])
     );
-    expect(DragTarget.resolvePos(state, 6)).toBeNull();
+    expect(DragTarget.resolvePos(fullWidthState, 6)).toBeNull();
+
+    const wrappedImage = schema.nodes.image.create({
+      src: "https://example.com/image.png",
+      layoutClass: "left-50",
+    });
+    const wrappedState = createEditorState(
+      doc([p("one"), schema.nodes.paragraph.create(null, wrappedImage)])
+    );
+    expect(DragTarget.resolvePos(wrappedState, 6)).toBeNull();
+
+    const blockLeftImage = schema.nodes.image.create({
+      src: "https://example.com/image.png",
+      layoutClass: "block-left",
+    });
+    const blockLeftState = createEditorState(
+      doc([p("one"), schema.nodes.paragraph.create(null, blockLeftImage)])
+    );
+    expect(DragTarget.resolvePos(blockLeftState, 6)).toEqual({
+      pos: 5,
+      kind: "block",
+    });
   });
 
   it("resolves a position between top-level atoms to the adjacent atom", () => {

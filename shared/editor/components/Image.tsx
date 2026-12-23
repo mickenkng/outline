@@ -9,8 +9,9 @@ import { s } from "../../styles";
 import { isExternalUrl, sanitizeImageSrc, sanitizeUrl } from "../../utils/urls";
 import { contentWidth } from "../lib/contentWidth";
 import {
-  getCenteredImageRow,
+  getImageRow,
   getMaxRowImageWidth,
+  isBlockImageLayout,
   MIN_ROW_IMAGE_WIDTH,
 } from "../lib/imageRow";
 import { getDisplayUrl } from "../lib/uploadPlaceholder";
@@ -37,7 +38,7 @@ type Props = ComponentProps & {
 export const InlineIconMaxWidth = 48;
 
 type ImageClassNameOptions = {
-  /** Layout modifier, e.g. "full-width", "left-50". */
+  /** Layout modifier, e.g. "full-width", "left-50", "block-left". */
   layoutClass?: string | null;
   /** Rendered width of the image in pixels. */
   width?: number | null;
@@ -96,7 +97,7 @@ const Image = (props: Props) => {
   const ref = React.useRef<HTMLDivElement>(null);
 
   const getRowCount = React.useCallback(() => {
-    if (layoutClass) {
+    if (!isBlockImageLayout(layoutClass)) {
       return 1;
     }
     const pos = props.getPos();
@@ -111,13 +112,13 @@ const Image = (props: Props) => {
     if ($pos.depth < 1) {
       return 1;
     }
-    const row = getCenteredImageRow($pos.parent, $pos.before());
+    const row = getImageRow($pos.parent, $pos.before());
     return row ? row.length : 1;
   }, [layoutClass, props]);
 
   const getIsCentered = React.useCallback(
-    () => getRowCount() <= 1,
-    [getRowCount]
+    () => !layoutClass && getRowCount() <= 1,
+    [layoutClass, getRowCount]
   );
 
   const getMinWidth = React.useCallback(
@@ -276,10 +277,16 @@ const Image = (props: Props) => {
     ),
   ].filter(Boolean);
 
+  const containerStyle: React.CSSProperties | undefined =
+    !isFullWidth && width
+      ? ({ ["--image-width"]: `${width}px` } as React.CSSProperties)
+      : undefined;
+
   return (
     <div
       contentEditable={false}
       className={className}
+      style={containerStyle}
       data-resizing={dragging ? "true" : undefined}
       ref={ref}
     >

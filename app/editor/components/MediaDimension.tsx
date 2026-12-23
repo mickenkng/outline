@@ -8,7 +8,7 @@ import Text from "@shared/components/Text";
 import { embedDefaultHeight } from "@shared/editor/components/Embed";
 import { contentWidth } from "@shared/editor/lib/contentWidth";
 import {
-  getCenteredImageRow,
+  getImageRow,
   getMaxRowImageWidth,
   MIN_ROW_IMAGE_WIDTH,
 } from "@shared/editor/lib/imageRow";
@@ -90,10 +90,7 @@ export function MediaDimension({ tooltip }: Props) {
     if (nodeType !== "image" || selection.$from.depth < 1) {
       return 1;
     }
-    const row = getCenteredImageRow(
-      selection.$from.parent,
-      selection.$from.before()
-    );
+    const row = getImageRow(selection.$from.parent, selection.$from.before());
     return row ? row.length : 1;
   }, [nodeType, selection]);
 

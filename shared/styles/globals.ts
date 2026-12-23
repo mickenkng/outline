@@ -173,6 +173,10 @@ export default createGlobalStyle<Props>`
     border-radius: 9999px;
   }
 
+  &:has(.image-row-drop-target) .${EditorStyleHelper.dropCursor} {
+    opacity: 0 !important;
+  }
+
   /* Block drag handle is appended to document.body, outside the styled
      EditorContainer scope, so its rules have to live globally. */
   .${EditorStyleHelper.blockDragHandle} {

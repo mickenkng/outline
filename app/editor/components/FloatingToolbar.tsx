@@ -39,6 +39,88 @@ const defaultPosition = {
   visible: false,
 };
 
+interface HorizontalPositionInput {
+  selectionLeft: number;
+  selectionRight: number;
+  align: NonNullable<Props["align"]>;
+  menuWidth: number;
+  offsetParentLeft: number;
+  offsetParentWidth: number;
+  viewportWidth: number;
+  contentLeft?: number;
+  contentRight?: number;
+  margin?: number;
+}
+
+interface HorizontalPositionResult {
+  left: number;
+  offset: number;
+  maxWidth: number;
+}
+
+/**
+ * Computes the clamped horizontal position, arrow offset, and max width for a
+ * floating toolbar so it stays within the visible editor content area (clear of
+ * sidebars and browser edges) while keeping its arrow aimed at the selection.
+ *
+ * @param input geometry inputs in viewport coordinates.
+ * @returns the offsetParent-relative left, arrow offset, and max width in pixels.
+ */
+export function computeFloatingToolbarHorizontalPosition(
+  input: HorizontalPositionInput
+): HorizontalPositionResult {
+  const {
+    selectionLeft,
+    selectionRight,
+    align,
+    menuWidth,
+    offsetParentLeft,
+    offsetParentWidth,
+    viewportWidth,
+    contentLeft,
+    contentRight,
+    margin = 12,
+  } = input;
+
+  const centerOfSelection =
+    selectionLeft + Math.abs(selectionRight - selectionLeft) / 2;
+
+  const minViewportLeft = Math.max(offsetParentLeft, contentLeft ?? 0, 0);
+  const maxViewportRight = Math.min(
+    offsetParentLeft + offsetParentWidth,
+    contentRight ?? viewportWidth,
+    viewportWidth
+  );
+  const availableWidth = Math.max(0, maxViewportRight - minViewportLeft);
+  const maxWidth = Math.max(0, availableWidth - margin * 2);
+  const effectiveMenuWidth = Math.min(menuWidth, maxWidth);
+
+  const minLeft = minViewportLeft + margin;
+  const maxLeft = Math.max(
+    minLeft,
+    maxViewportRight - effectiveMenuWidth - margin
+  );
+
+  const desiredLeft =
+    align === "center"
+      ? centerOfSelection - effectiveMenuWidth / 2
+      : align === "start"
+        ? selectionLeft
+        : selectionRight;
+
+  const left = Math.min(maxLeft, Math.max(minLeft, desiredLeft));
+
+  const rawOffset = left - (centerOfSelection - effectiveMenuWidth / 2);
+  const maxArrowOffset = Math.max(0, effectiveMenuWidth / 2 - 16);
+  const offset = Math.max(-maxArrowOffset, Math.min(maxArrowOffset, rawOffset));
+
+  return {
+    left: Math.max(margin, Math.round(left - offsetParentLeft)),
+    offset: Math.round(offset),
+    maxWidth: Math.round(maxWidth),
+  };
+}
+
 function usePosition({
   menuRef,
   active,
@@ -51,6 +133,7 @@ function usePosition({
   const { view } = useEditor();
   const { selection } = view.state;
   const [menuWidth, setMenuWidth] = React.useState(0);
+  const [, setLayoutTick] = React.useState(0);
   const menuHeight = 36;
 
   // Measure the menu width after DOM updates to ensure accurate positioning.
@@ -64,6 +147,35 @@ function usePosition({
       }
     }
   });
+
+  // Reposition dynamically when the browser window or sidebars resize while
+  // the toolbar is visible.
+  React.useEffect(() => {
+    if (!active) {
+      return;
+    }
+
+    const handleResize = () => {
+      setLayoutTick((tick) => tick + 1);
+    };
+
+    window.addEventListener("resize", handleResize);
+
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(handleResize);
+      const mainElement = view.dom.closest('[role="main"]');
+      if (mainElement) {
+        observer.observe(mainElement);
+      }
+      observer.observe(view.dom);
+    }
+
+    return () => {
+      window.removeEventListener("resize", handleResize);
+      observer?.disconnect();
+    };
+  }, [active, view]);
 
   // Measuring the selection forces a layout, so skip it while hidden.
   if (!active || !menuRef.current) {
@@ -158,54 +270,41 @@ function usePosition({
   const isImageSelection =
     selection instanceof NodeSelection && selection.node?.type.name === "image";
 
-  // Images need their own positioning to get the toolbar in the center
+  // Images are wrapped which impacts positioning - measure the image itself so
+  // the toolbar centers over it and clamps dynamically within the visible area.
   if (isImageSelection) {
     const element = view.nodeDOM(selection.from);
-
-    // Images are wrapped which impacts positioning - need to get the element
-    // specifically tagged as the handle
-    const imageElement = element
-      ? (element as HTMLElement).getElementsByClassName(
-          EditorStyleHelper.imageHandle
-        )[0]
-      : undefined;
+    const imageElement =
+      element instanceof HTMLElement
+        ? (element.getElementsByClassName(EditorStyleHelper.imageHandle)[0] ??
+          element.getElementsByClassName(EditorStyleHelper.imageWrapper)[0])
+        : undefined;
     if (imageElement) {
-      const { left, top, width } = imageElement.getBoundingClientRect();
-
-      return {
-        left: Math.round(left + width / 2 - menuWidth / 2 - offsetParent.left),
-        top: Math.round(top - menuHeight - offsetParent.top),
-        offset: 0,
-        visible: true,
-        blockSelection: false,
-        maxWidth: "100%",
-      };
+      const bounds = imageElement.getBoundingClientRect();
+      if (bounds.width > 0 && bounds.height > 0) {
+        selectionBounds.top = bounds.top;
+        selectionBounds.bottom = bounds.bottom;
+        selectionBounds.left = bounds.left;
+        selectionBounds.right = bounds.right;
+      }
     }
   }
 
-  // calculate the horizontal center of the selection
-  const halfSelection =
-    Math.abs(selectionBounds.right - selectionBounds.left) / 2;
-  const centerOfSelection = selectionBounds.left + halfSelection;
-
-  // position the menu so that it is centered over the selection except in
-  // the cases where it would extend off the edge of the screen. In these
-  // instances leave a margin
+  const mainRect = view.dom.closest('[role="main"]')?.getBoundingClientRect();
   const margin = 12;
-  const left = Math.min(
-    Math.min(
-      offsetParent.x + offsetParent.width - menuWidth - margin,
-      window.innerWidth - margin
-    ),
-    Math.max(
-      Math.max(offsetParent.x, margin),
-      align === "center"
-        ? centerOfSelection - menuWidth / 2
-        : align === "start"
-          ? selectionBounds.left
-          : selectionBounds.right
-    )
-  );
+  const horizontal = computeFloatingToolbarHorizontalPosition({
+    selectionLeft: selectionBounds.left,
+    selectionRight: selectionBounds.right,
+    align,
+    menuWidth,
+    offsetParentLeft: offsetParent.left,
+    offsetParentWidth: offsetParent.width,
+    viewportWidth: window.innerWidth,
+    contentLeft: mainRect?.left,
+    contentRight: mainRect?.right,
+    margin,
+  });
+
   const top = Math.max(
     HEADER_HEIGHT,
     Math.min(
@@ -214,15 +313,11 @@ function usePosition({
     )
   );
 
-  // if the menu has been offset to not extend offscreen then we should adjust
-  // the position of the triangle underneath to correctly point to the center
-  // of the selection still
-  const offset = left - (centerOfSelection - menuWidth / 2);
   return {
-    left: Math.max(margin, Math.round(left - offsetParent.left)),
+    left: horizontal.left,
     top: Math.round(top - offsetParent.top),
-    offset: Math.round(offset),
-    maxWidth: Math.min(window.innerWidth, offsetParent.width) - margin * 2,
+    offset: horizontal.offset,
+    maxWidth: horizontal.maxWidth,
     blockSelection: !!(
       codeBlock ||
       colIndex !== undefined ||
@@ -418,6 +513,7 @@ const Background = styled.div<{ align: Props["align"] }>`
   box-shadow: ${s("menuShadow")};
   border-radius: 4px;
   height: 36px;
+  max-width: 100%;
 
   ${(props) =>
     props.align === "start" &&

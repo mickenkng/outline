@@ -1,7 +1,6 @@
 import * as React from "react";
 import styled from "styled-components";
 import { s } from "../../styles";
-import { getDataTransferFiles } from "../../utils/files";
 import { EditorStyleHelper } from "../styles/EditorStyleHelper";
 import { useTranslation } from "react-i18next";
 
@@ -35,29 +34,65 @@ function Caption({
   const { t } = useTranslation();
   const ref = React.useRef<HTMLParagraphElement>(null);
 
-  // The caption is not part of the document, so drags within it must not reach
-  // the editor, which would act on the document selection instead. Native
-  // listeners are used because they run before the editor's, React's do not.
+  // The caption is not part of the ProseMirror document, so native mousedown
+  // and drag events originating inside it must not reach ProseMirror's DOM
+  // listeners, and dragging images or files into the caption must be blocked
+  // so the browser never injects HTML into it.
   React.useEffect(() => {
     const element = ref.current;
     if (!element) {
       return;
     }
 
-    const handleDrag = (event: DragEvent) => {
-      // File drops are left alone so that they still upload.
-      if (getDataTransferFiles(event).length) {
-        return;
-      }
+    let draggingWithinCaption = false;
+
+    const handleNativeMouseDown = (event: MouseEvent) => {
       event.stopPropagation();
     };
 
-    element.addEventListener("dragstart", handleDrag);
-    element.addEventListener("drop", handleDrag);
+    const handleDragStart = (event: DragEvent) => {
+      draggingWithinCaption = true;
+      event.stopPropagation();
+    };
+
+    const handleDragEnd = () => {
+      draggingWithinCaption = false;
+    };
+
+    const handleDragOver = (event: DragEvent) => {
+      if (draggingWithinCaption) {
+        event.stopPropagation();
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = "none";
+      }
+    };
+
+    const handleDrop = (event: DragEvent) => {
+      if (draggingWithinCaption) {
+        draggingWithinCaption = false;
+        event.stopPropagation();
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+    };
+
+    element.addEventListener("mousedown", handleNativeMouseDown);
+    element.addEventListener("dragstart", handleDragStart);
+    element.addEventListener("dragend", handleDragEnd);
+    element.addEventListener("dragover", handleDragOver);
+    element.addEventListener("drop", handleDrop);
 
     return () => {
-      element.removeEventListener("dragstart", handleDrag);
-      element.removeEventListener("drop", handleDrag);
+      element.removeEventListener("mousedown", handleNativeMouseDown);
+      element.removeEventListener("dragstart", handleDragStart);
+      element.removeEventListener("dragend", handleDragEnd);
+      element.removeEventListener("dragover", handleDragOver);
+      element.removeEventListener("drop", handleDrop);
     };
   }, []);
 
@@ -81,7 +116,7 @@ function Caption({
   };
 
   const handleMouseDown = (ev: React.MouseEvent<HTMLParagraphElement>) => {
-    // always prevent clicks in caption from bubbling to the editor
+    // always prevent clicks in caption from bubbling to React ancestors
     ev.stopPropagation();
   };
 

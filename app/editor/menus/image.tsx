@@ -2,10 +2,9 @@ import {
   TrashIcon,
   DownloadIcon,
   ReplaceIcon,
-  AlignImageLeftIcon,
-  AlignImageRightIcon,
-  AlignImageCenterIcon,
-  AlignFullWidthIcon,
+  AlignLeftIcon,
+  AlignRightIcon,
+  AlignCenterIcon,
   EditIcon,
   CommentIcon,
   LinkIcon,
@@ -14,11 +13,15 @@ import {
 import { NodeSelection } from "prosemirror-state";
 import { isNodeActive } from "@shared/editor/queries/isNodeActive";
 import { InlineIconMaxWidth } from "@shared/editor/components/Image";
-import { getCenteredImageRow } from "@shared/editor/lib/imageRow";
+import { getImageRow } from "@shared/editor/lib/imageRow";
 import type { MenuItem, SelectionContext } from "@shared/editor/types";
 import { metaDisplay } from "@shared/utils/keyboard";
 import { ImageSource } from "@shared/editor/lib/FileHelper";
 import { ArrowLeftIcon, ArrowRightIcon } from "~/components/Icons/ArrowIcon";
+import {
+  ImageBreakTextIcon,
+  ImageWrapTextIcon,
+} from "~/components/Icons/ImageLayoutIcons";
 import Desktop from "~/utils/Desktop";
 import { isMarkActive } from "@shared/editor/queries/isMarkActive";
 import { t } from "i18next";
@@ -49,15 +52,29 @@ export default function imageMenuItems(
     ];
   }
   const { schema, state } = ctx;
-  const isLeftAligned = isNodeActive(schema.nodes.image, {
+  const isWrapLeft = isNodeActive(schema.nodes.image, {
     layoutClass: "left-50",
   });
-  const isRightAligned = isNodeActive(schema.nodes.image, {
+  const isWrapRight = isNodeActive(schema.nodes.image, {
     layoutClass: "right-50",
+  });
+  const isBlockLeft = isNodeActive(schema.nodes.image, {
+    layoutClass: "block-left",
+  });
+  const isBlockRight = isNodeActive(schema.nodes.image, {
+    layoutClass: "block-right",
   });
   const isFullWidthAligned = isNodeActive(schema.nodes.image, {
     layoutClass: "full-width",
   });
+  const isWrapMode = (s: typeof state) => isWrapLeft(s) || isWrapRight(s);
+  const isBreakTextMode = (s: typeof state) =>
+    isNodeActive(schema.nodes.image)(s) && !isWrapMode(s);
+  const isBlockCenter = (s: typeof state) =>
+    isBreakTextMode(s) &&
+    !isBlockLeft(s) &&
+    !isBlockRight(s) &&
+    !isFullWidthAligned(s);
   const isDiagram = isNodeActive(schema.nodes.image, {
     source: ImageSource.DiagramsNet,
   });
@@ -75,71 +92,75 @@ export default function imageMenuItems(
     !!selectedNode.attrs.width &&
     selectedNode.attrs.width < InlineIconMaxWidth;
 
-  const centeredRow =
+  const imageRow =
     state.selection instanceof NodeSelection &&
     selectedNode?.type === schema.nodes.image &&
     state.selection.$from.depth >= 1 &&
     state.selection.$from.parent.type.name === "paragraph"
-      ? getCenteredImageRow(
+      ? getImageRow(
           state.selection.$from.parent,
           state.selection.$from.before()
         )
       : null;
-  const rowIndex = centeredRow
-    ? centeredRow.findIndex((item) => item.pos === state.selection.from)
+  const rowIndex = imageRow
+    ? imageRow.findIndex((item) => item.pos === state.selection.from)
     : -1;
-  const isInCenteredRow = !!centeredRow && rowIndex !== -1;
+  const isInImageRow = !!imageRow && rowIndex !== -1;
+  const showLayoutControls = !isEmptyDiagram(state) && !isInlineIcon;
+  const inWrapMode = isWrapMode(state);
 
   return [
     {
+      name: "setImageBreakText",
+      tooltip: t("Break text"),
+      icon: <ImageBreakTextIcon />,
+      active: isBreakTextMode,
+      visible: showLayoutControls,
+    },
+    {
+      name: "setImageWrapText",
+      tooltip: t("Wrap text"),
+      icon: <ImageWrapTextIcon />,
+      active: isWrapMode,
+      visible: showLayoutControls,
+    },
+    {
+      name: "separator",
+      visible: showLayoutControls,
+    },
+    {
       name: "alignLeft",
       tooltip: t("Align left"),
-      icon: <AlignImageLeftIcon />,
-      active: isLeftAligned,
-      visible: !isEmptyDiagram(state) && !isInlineIcon,
+      icon: <AlignLeftIcon />,
+      active: (s) => isBlockLeft(s) || isWrapLeft(s),
+      visible: showLayoutControls,
     },
     {
       name: "alignCenter",
       tooltip: t("Align center"),
-      icon: <AlignImageCenterIcon />,
-      active: (state) =>
-        isNodeActive(schema.nodes.image)(state) &&
-        !isLeftAligned(state) &&
-        !isRightAligned(state) &&
-        !isFullWidthAligned(state),
-      visible: !isEmptyDiagram(state) && !isInlineIcon,
+      icon: <AlignCenterIcon />,
+      active: isBlockCenter,
+      visible: showLayoutControls && !inWrapMode,
     },
     {
       name: "alignRight",
       tooltip: t("Align right"),
-      icon: <AlignImageRightIcon />,
-      active: isRightAligned,
-      visible: !isEmptyDiagram(state) && !isInlineIcon,
-    },
-    {
-      name: "alignFullWidth",
-      tooltip: t("Full width"),
-      icon: <AlignFullWidthIcon />,
-      active: isFullWidthAligned,
-      visible: !isEmptyDiagram(state) && !isInlineIcon,
+      icon: <AlignRightIcon />,
+      active: (s) => isBlockRight(s) || isWrapRight(s),
+      visible: showLayoutControls,
     },
     {
       name: "addImageToRow",
       tooltip: t("Add image to row"),
       icon: <PlusIcon />,
-      visible:
-        !isEmptyDiagram(state) &&
-        !isInlineIcon &&
-        !isLeftAligned(state) &&
-        !isRightAligned(state) &&
-        !isFullWidthAligned(state),
+      visible: showLayoutControls && !inWrapMode && !isFullWidthAligned(state),
     },
     {
       name: "moveImageInRow",
       tooltip: t("Move left"),
       icon: <ArrowLeftIcon />,
       attrs: { direction: -1 },
-      visible: isInCenteredRow && !isEmptyDiagram(state) && !isInlineIcon,
+      visible: isInImageRow && showLayoutControls,
       disabled: rowIndex <= 0,
     },
     {
@@ -147,8 +168,8 @@ export default function imageMenuItems(
       tooltip: t("Move right"),
       icon: <ArrowRightIcon />,
       attrs: { direction: 1 },
-      visible: isInCenteredRow && !isEmptyDiagram(state) && !isInlineIcon,
-      disabled: !centeredRow || rowIndex >= centeredRow.length - 1,
+      visible: isInImageRow && showLayoutControls,
+      disabled: !imageRow || rowIndex >= imageRow.length - 1,
     },
     {
       name: "separator",

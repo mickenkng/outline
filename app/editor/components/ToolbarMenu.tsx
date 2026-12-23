@@ -262,10 +262,13 @@ function ToolbarMenu(props: Props) {
 
 const FlexibleWrapper = styled.div<{ $pinned?: boolean }>`
   color: ${s("textSecondary")};
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
   display: flex;
   gap: 6px;
   padding: 6px;
+  ${hideScrollbars()}
 
   ${breakpoint("mobile", "tablet")`
     justify-content: space-evenly;

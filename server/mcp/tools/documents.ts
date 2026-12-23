@@ -23,6 +23,7 @@ import AuthenticationHelper from "@shared/helpers/AuthenticationHelper";
 import { UrlHelper } from "@shared/utils/UrlHelper";
 import { DeprecationValidation, DocumentValidation } from "@shared/validations";
 import {
+  authorizeScope,
   error,
   success,
   buildAPIContext,
@@ -728,10 +729,21 @@ export function documentTools(server: McpServer, scopes: string[]) {
             .describe(
               "The complete list of IDs of users responsible for the document, replacing any existing owners. Pass an empty array to remove all owners. Owners must be members or admins of the workspace, use list_users to find user IDs."
             ),
+          includeContent: z
+            .boolean()
+            .optional()
+            .describe(
+              "Set to true to return the full resulting document content in the response, for example to verify a patch. Defaults to false."
+            ),
         }),
       },
       withTracing("update_document", async (input, context) => {
         try {
+          if (input.publish === false) {
+            authorizeScope("documents.unpublish", scopes);
+          }
+
+          // Mirror the REST cross-field validation before any mutation.
           if (
             (input.editMode === undefined ||
               input.editMode === TextEditMode.Replace) &&
@@ -835,10 +847,7 @@ export function documentTools(server: McpServer, scopes: string[]) {
             );
           }
 
-          // A patch only rewrites part of the document, so the resulting
-          // content is echoed back for the caller to verify what was applied.
-          // Other modes have nothing to report beyond the write succeeding.
-          if (input.editMode !== TextEditMode.Patch) {
+          if (!input.includeContent) {
             const breadcrumb = await getDocumentBreadcrumb(updated, user);
             return success({
               success: true,
@@ -921,6 +930,10 @@ export function documentTools(server: McpServer, scopes: string[]) {
         "delete_document",
         async ({ id, archive, reason }, context) => {
           try {
+            if (archive) {
+              authorizeScope("documents.archive", scopes);
+            }
+
             const ctx = buildAPIContext(context);
             const { user } = ctx.auth;
 

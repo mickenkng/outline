@@ -418,7 +418,7 @@ function inheritsCollectionPermissions(document: Document | null): boolean {
 
 /**
  * Check if the actor is an owner of the document, ownership only has an effect
- * when the team is entitled to document owners.
+ * for members and admins when the team is entitled to document owners.
  *
  * @param actor the user to check.
  * @param document the document to check.
@@ -427,6 +427,8 @@ function inheritsCollectionPermissions(document: Document | null): boolean {
 function isDocumentOwner(actor: User, document: Document | null) {
   return (
     !!document?.ownerIds?.includes(actor.id) &&
+    !actor.isViewer &&
+    !actor.isGuest &&
     teamHasEntitlement(actor.team, PlanFeature.DocumentOwners)
   );
 }

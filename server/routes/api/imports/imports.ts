@@ -15,7 +15,7 @@ import { authorize } from "@server/policies";
 import { presentImport, presentPolicies } from "@server/presenters";
 import type { Context } from "@server/types";
 import { RateLimiterStrategy } from "@server/utils/RateLimiter";
-import pagination from "../middlewares/pagination";
+import pagination, { stableOrder } from "../middlewares/pagination";
 import * as T from "./schema";
 
 const router = new Router();
@@ -32,28 +32,23 @@ async function resolveImportDestination(
   ctx: Context<T.ImportsCreateReq>
 ): Promise<{ collectionId: string | null; documentId: string | null }> {
   const { user } = ctx.auth;
-  const { transaction } = ctx;
   const { collectionId, documentId } = ctx.input.body;
 
   if (collectionId) {
-    const collection = await Collection.findByPk(collectionId, {
-      userId: user.id,
-      transaction,
+    const collection = await Collection.findByPkWithCtx(ctx, collectionId, {
       rejectOnEmpty: true,
     });
     authorize(user, "createDocument", collection);
-    return { collectionId, documentId: null };
+    return { collectionId: collection.id, documentId: null };
   }
 
   if (documentId) {
-    const document = await Document.findByPk(documentId, {
-      userId: user.id,
-      transaction,
+    const document = await Document.findByPkWithCtx(ctx, documentId, {
       rejectOnEmpty: true,
     });
     authorize(user, "createChildDocument", document);
 
-    return { collectionId: null, documentId };
+    return { collectionId: null, documentId: document.id };
   }
 
   return { collectionId: null, documentId: null };
@@ -165,7 +160,7 @@ router.post(
       // oxlint-disable-next-line @typescript-eslint/no-explicit-any
       Import.findAll<Import<any>>({
         where,
-        order: [[sort, direction]],
+        order: stableOrder(sort, direction),
         offset: ctx.state.pagination.offset,
         limit: ctx.state.pagination.limit,
       }),

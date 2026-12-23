@@ -54,6 +54,7 @@ import { isMobile } from "@shared/utils/browser";
 import { Week } from "@shared/utils/time";
 import type UserMembership from "~/models/UserMembership";
 import Document from "~/models/Document";
+import Badge from "~/components/Badge";
 import { client } from "~/utils/ApiClient";
 import DocumentDelete from "~/scenes/DocumentDelete";
 import { ProsemirrorHelper } from "~/models/helpers/ProsemirrorHelper";
@@ -171,6 +172,9 @@ export const openDocument = createActionWithChildren({
           ) : (
             <DocumentIcon empty={document?.isEmpty} />
           ),
+          badge: document?.isArchived ? (
+            <Badge>{t("Archived")}</Badge>
+          ) : undefined,
           section: DocumentSection,
           to: path,
         });
@@ -730,7 +734,10 @@ const fileExtensionHint =
     isMenu ? extension : undefined;
 
 export const downloadDocumentAsMarkdown = createAction({
-  name: ({ t, isMenu }) => (isMenu ? t("Markdown") : t("Download as Markdown")),
+  name: ({ t, isMenu }) =>
+    isMenu
+      ? t("Markdown")
+      : t("Download as {{ format }}", { format: t("Markdown") }),
   analyticsName: "Download document as Markdown",
   section: ActiveDocumentSection,
   badge: fileExtensionHint(".md"),
@@ -752,7 +759,8 @@ export const downloadDocumentAsMarkdown = createAction({
 });
 
 export const downloadDocumentAsHTML = createAction({
-  name: ({ t, isMenu }) => (isMenu ? t("HTML") : t("Download as HTML")),
+  name: ({ t, isMenu }) =>
+    isMenu ? t("HTML") : t("Download as {{ format }}", { format: t("HTML") }),
   analyticsName: "Download document as HTML",
   section: ActiveDocumentSection,
   badge: fileExtensionHint(".html"),
@@ -775,7 +783,9 @@ export const downloadDocumentAsHTML = createAction({
 
 export const downloadDocumentAsTextBundle = createAction({
   name: ({ t, isMenu }) =>
-    isMenu ? t("TextBundle") : t("Download as TextBundle"),
+    isMenu
+      ? t("TextBundle")
+      : t("Download as {{ format }}", { format: t("TextBundle") }),
   analyticsName: "Download document as TextBundle",
   section: ActiveDocumentSection,
   badge: fileExtensionHint(".textpack"),
@@ -796,8 +806,34 @@ export const downloadDocumentAsTextBundle = createAction({
   },
 });
 
+export const downloadDocumentAsWord = createAction({
+  name: ({ t, isMenu }) =>
+    isMenu ? t("Word") : t("Download as {{ format }}", { format: t("Word") }),
+  analyticsName: "Download document as Word",
+  section: ActiveDocumentSection,
+  badge: fileExtensionHint(".docx"),
+  keywords: "docx word office export download",
+  icon: <DocumentIcon />,
+  iconInContextMenu: false,
+  visible: ({ activeDocumentId, stores }) =>
+    !!activeDocumentId && stores.policies.abilities(activeDocumentId).download,
+  perform: async ({ activeDocumentId, stores }) => {
+    if (!activeDocumentId) {
+      return;
+    }
+
+    // Word export is one file, so nested documents are not included.
+    const document = stores.documents.get(activeDocumentId);
+    await document?.download({
+      contentType: ExportContentType.Docx,
+      includeChildDocuments: false,
+    });
+  },
+});
+
 export const downloadDocumentAsPDF = createAction({
-  name: ({ t, isMenu }) => (isMenu ? t("PDF") : t("Download as PDF")),
+  name: ({ t, isMenu }) =>
+    isMenu ? t("PDF") : t("Download as {{ format }}", { format: t("PDF") }),
   analyticsName: "Download document as PDF",
   section: ActiveDocumentSection,
   badge: fileExtensionHint(".pdf"),
@@ -1183,6 +1219,7 @@ export const exportDocument = createActionWithChildren({
     downloadDocumentAsMarkdown,
     downloadDocumentAsHTML,
     downloadDocumentAsTextBundle,
+    downloadDocumentAsWord,
     downloadDocumentAsPDF,
     ActionSeparator,
     printDocument,
@@ -1981,6 +2018,7 @@ export const rootDocumentActions = [
   downloadDocumentAsMarkdown,
   downloadDocumentAsHTML,
   downloadDocumentAsTextBundle,
+  downloadDocumentAsWord,
   downloadDocumentAsPDF,
   copyDocumentLink,
   copyDocumentShareLink,

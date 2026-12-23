@@ -34,6 +34,7 @@ import {
   type TableSort,
 } from "@shared/editor/types";
 import { s } from "@shared/styles";
+import { findPreset, presetSwatch } from "@shared/utils/color";
 import ButtonSmall from "~/components/ButtonSmall";
 import Flex from "~/components/Flex";
 import Input from "~/components/Input";
@@ -48,6 +49,7 @@ import {
 } from "~/components/primitives/Popover";
 import { useComputed } from "~/hooks/useComputed";
 import useDebouncedValue from "~/hooks/useDebouncedValue";
+import { colorLabel } from "../menus/colorLabel";
 import { useEditor } from "./EditorContext";
 
 /** The number of values above which the value list can be searched. */
@@ -476,7 +478,11 @@ const TableFilterForm = observer(function TableFilterForm({
                         title={label}
                         aria-label={t("Sort by {{ color }}", { color: label })}
                         aria-pressed={isSelected}
-                        $color={color}
+                        $color={
+                          color
+                            ? presetSwatch(TableCell.presetColors, color)
+                            : ""
+                        }
                         $active={isSelected}
                         onClick={() => handleSortByColor(color)}
                       />
@@ -691,7 +697,10 @@ function ColorOption({ color, label, checked, onChange }: ColorOptionProps) {
 
   return (
     <ValueRow htmlFor={id}>
-      <ColorSwatchDot $color={color} aria-hidden="true" />
+      <ColorSwatchDot
+        $color={color ? presetSwatch(TableCell.presetColors, color) : ""}
+        aria-hidden="true"
+      />
       <ValueLabel>{label}</ValueLabel>
       <Switch
         id={id}
@@ -708,7 +717,7 @@ function ColorOption({ color, label, checked, onChange }: ColorOptionProps) {
  * Returns a human-readable label for a normalized cell background color,
  * matching preset table cell color names when available.
  *
- * @param color the normalized hex color or empty string.
+ * @param color the normalized preset name, hex color, or empty string.
  * @param translate the i18next translation function.
  * @returns the color label.
  */
@@ -719,11 +728,11 @@ function getColorLabel(
   if (!color || color === NO_CELL_COLOR) {
     return translate("No fill");
   }
-  const normalized = normalizeCellColor(color);
-  const preset = TableCell.presetColors.find(
-    (item) => item.hex.toLowerCase() === normalized
-  );
-  return preset ? preset.name : normalized.toUpperCase();
+  const preset = findPreset(TableCell.presetColors, color);
+  if (preset) {
+    return colorLabel(preset.value);
+  }
+  return normalizeCellColor(color).toUpperCase();
 }
 
 /**

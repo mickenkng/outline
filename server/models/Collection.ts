@@ -46,7 +46,6 @@ import {
   AfterUpdate,
   AfterDestroy,
 } from "sequelize-typescript";
-import isUUID from "validator/lib/isUUID";
 import type {
   CollectionSort,
   ImportableIntegrationService,
@@ -55,7 +54,6 @@ import type {
   NavigationNode,
 } from "@shared/types";
 import { CollectionPermission, NavigationNodeType } from "@shared/types";
-import { UrlHelper } from "@shared/utils/UrlHelper";
 import { sortNavigationNodes } from "@shared/utils/collections";
 import slugify from "@server/utils/slugify";
 import {
@@ -101,6 +99,14 @@ type AdditionalFindOptions = {
   includeOwner?: boolean;
   includeArchivedBy?: boolean;
   rejectOnEmpty?: boolean | Error;
+};
+
+type TeamLookupOptions = Omit<
+  FindOptions<Collection> & AdditionalFindOptions,
+  "userId" | "transaction"
+> & {
+  /** Disable membership joins for row locks that only need the collection. */
+  includeMemberships?: boolean;
 };
 
 @DefaultScope(() => ({
@@ -218,6 +224,9 @@ class Collection extends ParanoidModel<
   InferAttributes<Collection>,
   Partial<InferCreationAttributes<Collection>>
 > {
+  /** Explicitly looks up a collection without a team constraint for public shares. */
+  static readonly unsafeFindByPk = Collection.findByPk.bind(Collection);
+
   @SimpleLength({
     min: 10,
     max: 10,
@@ -436,12 +445,10 @@ class Collection extends ParanoidModel<
 
   @AfterDestroy
   static async deleteDocuments(model: Collection, ctx: HookContextFields) {
+    // Archived documents are included so they stay restorable from the trash.
     const where = {
       teamId: model.teamId,
       collectionId: model.id,
-      archivedAt: {
-        [Op.is]: null,
-      },
     };
 
     // The bulk update below skips the Document destroy hook, so pins are removed here.
@@ -514,22 +521,31 @@ class Collection extends ParanoidModel<
       transaction: options.transaction,
     });
 
-    if (!existing) {
-      return UserMembership.create(
-        {
-          collectionId: model.id,
-          userId: model.createdById,
-          permission: CollectionPermission.Admin,
-          createdById: model.createdById,
-        },
-        {
-          transaction: options.transaction,
-          hooks: false,
-        }
-      );
+    if (existing) {
+      return existing;
     }
 
-    return existing;
+    const membership = await UserMembership.create(
+      {
+        collectionId: model.id,
+        userId: model.createdById,
+        permission: CollectionPermission.Admin,
+        createdById: model.createdById,
+      },
+      {
+        transaction: options.transaction,
+        hooks: false,
+      }
+    );
+
+    // The membership is created without hooks, so clear the cache here.
+    await afterCommit(options.transaction, () =>
+      CacheHelper.removeData(
+        RedisPrefixHelper.getUserCollectionIdsKey(model.createdById)
+      )
+    );
+
+    return membership;
   }
 
   @BeforeUpdate
@@ -724,12 +740,49 @@ class Collection extends ParanoidModel<
   }
 
   /**
-   * Overrides the standard findByPk behavior to allow also querying by urlId
-   * and loading memberships for a user passed in by `userId`
+   * Finds a collection in the actor’s team and loads their memberships by default.
+   * Callers must still authorize the requested action.
    *
-   * @param id uuid or urlId
-   * @param options FindOptions
-   * @returns A promise resolving to a collection instance or null
+   * @param ctx the authenticated context and transaction.
+   * @param id the UUID or slug.
+   * @param options additional filters and loading options.
+   * @returns the matching collection or null.
+   * @throws if rejectOnEmpty is set and no collection matches.
+   */
+  static async findByPkWithCtx(
+    ctx: Context,
+    id: Identifier,
+    options: TeamLookupOptions & { rejectOnEmpty: true | Error }
+  ): Promise<Collection>;
+  static async findByPkWithCtx(
+    ctx: Context,
+    id: Identifier,
+    options?: TeamLookupOptions
+  ): Promise<Collection | null>;
+  static async findByPkWithCtx(
+    ctx: Context,
+    id: Identifier,
+    options: TeamLookupOptions = {}
+  ): Promise<Collection | null> {
+    const { includeMemberships = true, ...findOptions } = options;
+    return this.findByIdentifier(
+      id,
+      {
+        ...findOptions,
+        userId: includeMemberships ? ctx.auth.user.id : undefined,
+        transaction: ctx.transaction,
+      },
+      ctx
+    );
+  }
+
+  /**
+   * Finds a collection by UUID or slug without a team constraint.
+   *
+   * @param id the UUID or slug.
+   * @param options the loading options.
+   * @returns the matching collection or null.
+   * @throws if rejectOnEmpty is set and no collection matches.
    */
   static async findByPk(
     id: Identifier,
@@ -743,69 +796,7 @@ class Collection extends ParanoidModel<
     id: Identifier,
     options: FindOptions<Collection> & AdditionalFindOptions = {}
   ): Promise<Collection | null> {
-    if (typeof id !== "string") {
-      if (options.rejectOnEmpty) {
-        throw options.rejectOnEmpty instanceof Error
-          ? options.rejectOnEmpty
-          : new EmptyResultError(
-              `Collection doesn't exist with id: ${String(id)}`
-            );
-      }
-      return null;
-    }
-
-    const {
-      includeDocumentStructure,
-      includeOwner,
-      includeArchivedBy,
-      userId,
-      ...rest
-    } = options;
-
-    const scopes: (string | ScopeOptions)[] = [
-      includeDocumentStructure ? "withDocumentStructure" : "defaultScope",
-      {
-        method: ["withMembership", userId],
-      },
-    ];
-
-    if (includeOwner) {
-      scopes.push("withUser");
-    }
-    if (includeArchivedBy) {
-      scopes.push("withArchivedBy");
-    }
-
-    const scope = this.scope(scopes);
-
-    let collection: Collection | null = null;
-    const match = id.match(UrlHelper.SLUG_URL_REGEX);
-
-    if (isUUID(id)) {
-      collection = await scope.findOne({
-        ...rest,
-        where: {
-          id,
-        },
-        rejectOnEmpty: false,
-      });
-    } else if (match) {
-      collection = await scope.findOne({
-        ...rest,
-        where: {
-          urlId: match[1],
-        },
-        rejectOnEmpty: false,
-      });
-    }
-
-    if (!collection && rest.rejectOnEmpty) {
-      throw rest.rejectOnEmpty instanceof Error
-        ? rest.rejectOnEmpty
-        : new EmptyResultError(`Collection doesn't exist with id: ${id}`);
-    }
-
-    return collection;
+    return this.findByIdentifier(id, options);
   }
 
   /**
@@ -1079,11 +1070,6 @@ class Collection extends ParanoidModel<
       permission: null,
     });
 
-    // The owner membership is created without hooks, so clear the cache here.
-    await afterCommit(transaction, () =>
-      CacheHelper.removeData(RedisPrefixHelper.getUserCollectionIdsKey(user.id))
-    );
-
     return this.findByPk(collection.id, {
       userId: user.id,
       transaction,
@@ -1317,13 +1303,16 @@ class Collection extends ParanoidModel<
   addOwner = async (ctx: Context, userId: string): Promise<void> => {
     const ownerIds = await this.lockOwnerIds(ctx);
 
+    // Validate the user also when they are already an owner, their role may have changed.
+    const nextOwnerIds = await validateOwnerIds(
+      ctx,
+      [...ownerIds, userId],
+      ownerIds.filter((id) => id !== userId),
+      CollectionValidation.maxOwners
+    );
+
     if (!ownerIds.includes(userId)) {
-      this.ownerIds = await validateOwnerIds(
-        ctx,
-        [...ownerIds, userId],
-        ownerIds,
-        CollectionValidation.maxOwners
-      );
+      this.ownerIds = nextOwnerIds;
       await this.saveWithCtx(ctx, { silent: true });
     }
 
@@ -1805,6 +1794,55 @@ class Collection extends ParanoidModel<
     // The change is compared with the locked owners, not the loaded owners.
     this.set("ownerIds", ownerIds, { raw: true });
     return ownerIds;
+  }
+
+  private static async findByIdentifier(
+    id: Identifier,
+    options: FindOptions<Collection> & AdditionalFindOptions,
+    ctx?: Context
+  ): Promise<Collection | null> {
+    const where = this.lookupWhere(id, ctx, options.where);
+    const {
+      includeDocumentStructure,
+      includeOwner,
+      includeArchivedBy,
+      userId,
+      ...rest
+    } = options;
+
+    const scopes: (string | ScopeOptions)[] = [
+      includeDocumentStructure ? "withDocumentStructure" : "defaultScope",
+      {
+        method: ["withMembership", userId],
+      },
+    ];
+
+    if (includeOwner) {
+      scopes.push("withUser");
+    }
+    if (includeArchivedBy) {
+      scopes.push("withArchivedBy");
+    }
+
+    const scope = this.scope(scopes);
+
+    const collection = where
+      ? await scope.findOne({
+          ...rest,
+          where,
+          rejectOnEmpty: false,
+        })
+      : null;
+
+    if (!collection && rest.rejectOnEmpty) {
+      throw rest.rejectOnEmpty instanceof Error
+        ? rest.rejectOnEmpty
+        : new EmptyResultError(
+            `Collection doesn't exist with id: ${String(id)}`
+          );
+    }
+
+    return collection;
   }
 }
 

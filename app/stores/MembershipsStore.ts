@@ -5,7 +5,7 @@ import Membership from "~/models/Membership";
 import type { PaginationParams } from "~/types";
 import { client } from "~/utils/ApiClient";
 import type RootStore from "./RootStore";
-import Store, { type PaginatedResponse, RPCAction } from "./base/Store";
+import Store, { RPCAction } from "./base/Store";
 
 export default class MembershipsStore extends Store<Membership> {
   actions = [RPCAction.Create, RPCAction.Delete];
@@ -26,12 +26,11 @@ export default class MembershipsStore extends Store<Membership> {
     this.rootStore.policies.removeForMembership(id);
   }
 
-  fetchPage = async (
-    params: (PaginationParams & { id?: string }) | undefined
-  ): Promise<PaginatedResponse<Membership>> =>
-    this.fetchPaginated("/collections.memberships", params, [
-      this.rootStore.users,
-    ]);
+  fetchPage = this.listFetch<PaginationParams & { id?: string }>(
+    "/collections.memberships",
+    {},
+    () => [this.rootStore.users]
+  );
 
   @override
   async create({
@@ -39,17 +38,20 @@ export default class MembershipsStore extends Store<Membership> {
     userId,
     permission,
     owner,
+    notify,
   }: {
     collectionId: string;
     userId: string;
     permission?: CollectionPermission;
     owner?: boolean;
+    notify?: boolean;
   }) {
     const res = await client.post("/collections.add_user", {
       id: collectionId,
       userId,
       permission,
       owner,
+      notify,
     });
     invariant(res?.data, "Membership data should be available");
     res.data.users.forEach(this.rootStore.users.add);

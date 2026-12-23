@@ -23,7 +23,9 @@ import useMaxHeight from "~/hooks/useMaxHeight";
 import useStores from "~/hooks/useStores";
 import useThrottledCallback from "~/hooks/useThrottledCallback";
 import { GroupMembersPopover } from "./GroupMembersPopover";
+import { InviteFooterHeight } from "./InviteFooter";
 import { InviteIcon, ListItem } from "./ListItem";
+import { stopPropagation } from "~/utils/events";
 
 type Suggestion = IAvatar & {
   id: string;
@@ -72,6 +74,8 @@ export const Suggestions = observer(function Suggestions({
   const { maxHeight } = useMaxHeight({
     elementRef: containerRef,
     maxViewportPercentage: 70,
+    // Leave room for the invite footer, which shows while people are pending.
+    margin: pendingIds.length ? 16 + InviteFooterHeight : 16,
   });
 
   const fetchUsersByQuery = useThrottledCallback(
@@ -165,7 +169,7 @@ export const Suggestions = observer(function Suggestions({
       return {
         title: suggestion.name,
         subtitle: (
-          <span onClick={(ev) => ev.stopPropagation()}>
+          <span onClick={stopPropagation}>
             <GroupMembersPopover group={suggestion}>
               <StyledButtonLink>
                 {t("{{ count }} member", {
@@ -190,12 +194,14 @@ export const Suggestions = observer(function Suggestions({
   }
 
   const isEmpty = suggestions.length === 0;
+  const showNoMatches = isEmpty && !!query;
   const pendingIdSet = new Set(pendingIds);
   const suggestionsWithPending = suggestions.filter(
     (u) => !pendingIdSet.has(u.id)
   );
 
-  if (users.isFetching && isEmpty && neverRenderedList.current) {
+  const { isFetching } = users.fetchPage.query({ query });
+  if (isFetching && isEmpty && neverRenderedList.current) {
     return <Placeholder />;
   }
 
@@ -236,7 +242,7 @@ export const Suggestions = observer(function Suggestions({
             />
           )),
           pending.length > 0 &&
-            (suggestionsWithPending.length > 0 || isEmpty) && (
+            (suggestionsWithPending.length > 0 || showNoMatches) && (
               <Separator key="separator" />
             ),
           ...suggestionsWithPending.map((suggestion) => (
@@ -255,7 +261,7 @@ export const Suggestions = observer(function Suggestions({
               actions={<InviteIcon />}
             />
           )),
-          isEmpty && (
+          showNoMatches && (
             <Empty key="empty" style={{ marginTop: 22 }}>
               {t("No matches")}
             </Empty>

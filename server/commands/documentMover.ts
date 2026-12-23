@@ -52,6 +52,7 @@ async function documentMover(
 ): Promise<Result> {
   const { user } = ctx.auth;
   const { transaction } = ctx;
+  await Document.lockForStructureChange(document, transaction);
 
   const collectionChanged = collectionId !== document.collectionId;
   const previousCollectionId = document.collectionId;
@@ -65,15 +66,15 @@ async function documentMover(
 
   const [previousParent, destinationParent] = await Promise.all([
     parentChanged && previousParentDocumentId
-      ? Document.unscoped().findByPk(previousParentDocumentId, {
-          attributes: ["id", "title", "inheritCollectionPermissions"],
-          transaction,
+      ? Document.findByPkWithCtx(ctx, previousParentDocumentId, {
+          includeContent: false,
+          includeViews: false,
         })
       : null,
     parentDocumentId
-      ? Document.unscoped().findByPk(parentDocumentId, {
-          attributes: ["id", "title", "inheritCollectionPermissions"],
-          transaction,
+      ? Document.findByPkWithCtx(ctx, parentDocumentId, {
+          includeContent: false,
+          includeViews: false,
         })
       : null,
   ]);
@@ -84,9 +85,9 @@ async function documentMover(
 
   // Load the current and the next collection upfront and lock them
   const collection = document.collectionId
-    ? await Collection.findByPk(document.collectionId, {
+    ? await Collection.findByPkWithCtx(ctx, document.collectionId, {
+        includeMemberships: false,
         includeDocumentStructure: true,
-        transaction,
         lock: Transaction.LOCK.NO_KEY_UPDATE,
         paranoid: false,
       })
@@ -94,9 +95,9 @@ async function documentMover(
 
   let newCollection = collection;
   if (collectionChanged && collectionId) {
-    newCollection = await Collection.findByPk(collectionId, {
+    newCollection = await Collection.findByPkWithCtx(ctx, collectionId, {
+      includeMemberships: false,
       includeDocumentStructure: true,
-      transaction,
       lock: Transaction.LOCK.NO_KEY_UPDATE,
     });
   } else if (!collectionId) {
@@ -358,11 +359,9 @@ async function documentMover(
 
     if (collectionId) {
       // Reload the collection to get relationship data
-      newCollection = await Collection.findByPk(collectionId, {
-        userId: user.id,
+      newCollection = await Collection.findByPkWithCtx(ctx, collectionId, {
         includeDocumentStructure: true,
         rejectOnEmpty: true,
-        transaction,
       });
 
       result.collections.push(newCollection);

@@ -110,7 +110,7 @@ describe.runIf(typeof document !== "undefined")(
       expect(tdPlain.style.fontWeight).toBe("normal");
 
       expect(tdColored.getAttribute("data-bgcolor")).toBe("#fdea9bb3");
-      expect(tdColored.getAttribute("bgcolor")).toBe("#fef0b9");
+      expect(tdColored.getAttribute("bgcolor")).toBe("#faeed1");
       expect(tdColored.style.getPropertyValue("--cell-bg-color")).toBe("");
       expect(tdColored.style.getPropertyValue("--cell-text-color")).toBe("");
     });
@@ -133,13 +133,13 @@ describe.runIf(typeof document !== "undefined")(
       expect(cellB.style.width).toBe("260px");
     });
 
-    it("styles paragraphs, highlights, inline code, and links inside cells", () => {
+    it("styles paragraphs, highlights, text colors, inline code, and links inside cells", () => {
       const theme = resolveTableClipboardTheme(light);
       const container = buildContainer(
         `<table><tbody><tr>
           <td>
             <p>First</p>
-            <p>Second <mark style="background-color: rgba(253, 234, 155, 0.4);">hi</mark></p>
+            <p>Second <mark data-color="yellow" style="background-color: var(--highlight-yellow, #FCDE94);">hi</mark> <span data-text-color="blue" style="color: var(--text-color-blue, #0060A6);">blue</span></p>
             <p><code class="inline">foo()</code> <a href="https://example.com">link</a></p>
           </td>
           <td data-bgcolor="#111319">
@@ -156,7 +156,12 @@ describe.runIf(typeof document !== "undefined")(
       expect(paragraphs[1].style.marginTop).toBe("4px");
 
       const mark = container.querySelector("mark")!;
-      expect(mark.style.backgroundColor).not.toContain("rgba");
+      expect(mark.style.backgroundColor).toBe("rgb(252, 222, 148)");
+
+      const coloredSpan = container.querySelector<HTMLSpanElement>(
+        "span[data-text-color]"
+      )!;
+      expect(coloredSpan.style.color).toBe("rgb(0, 96, 166)");
 
       const code = container.querySelector("code")!;
       expect(code.style.fontFamily).toBeTruthy();
@@ -172,7 +177,7 @@ describe.runIf(typeof document !== "undefined")(
         `<table><tbody>
           <tr><th><p>H</p></th></tr>
           <tr><td><p>Plain</p></td></tr>
-          <tr><td data-bgcolor="#fdea9bb3"><p>Colored</p></td></tr>
+          <tr><td data-bgcolor="yellow"><p>Colored</p></td></tr>
         </tbody></table>`
       );
 
@@ -182,10 +187,11 @@ describe.runIf(typeof document !== "undefined")(
       const tdPlain = container.querySelector("td")!;
       const tdColored = container.querySelectorAll("td")[1];
 
+      expect(tdColored.getAttribute("bgcolor")).toBe("#352a0e");
       expect(getCellAttrs(thEl).marks).toBeUndefined();
       expect(getCellAttrs(tdPlain).marks).toBeUndefined();
       expect(getCellAttrs(tdColored).marks).toEqual([
-        { type: "background", attrs: { color: "#fdea9bb3" } },
+        { type: "background", attrs: { color: "yellow" } },
       ]);
     });
   }
@@ -215,9 +221,7 @@ describe.runIf(typeof document !== "undefined")("TableClipboardPlugin", () => {
               td("Alpha"),
               schema.nodes.td.create(
                 {
-                  marks: [
-                    { type: "background", attrs: { color: "#fdea9bb3" } },
-                  ],
+                  marks: [{ type: "background", attrs: { color: "yellow" } }],
                 },
                 p("Beta")
               ),
@@ -260,8 +264,8 @@ describe.runIf(typeof document !== "undefined")("TableClipboardPlugin", () => {
         const html = store.get("text/html") ?? "";
         expect(html).toContain('border="1"');
         expect(html).toContain("border-collapse: collapse");
-        expect(html).toContain('bgcolor="#fef0b9"');
-        expect(html).toContain('data-bgcolor="#fdea9bb3"');
+        expect(html).toContain('bgcolor="#faeed1"');
+        expect(html).toContain('data-bgcolor="yellow"');
         expect(store.get("text/plain")).toBeTruthy();
       } finally {
         cleanup();

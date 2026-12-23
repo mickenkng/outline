@@ -86,6 +86,8 @@ export default async function documentUpdater(
 ): Promise<Document> {
   const { user } = ctx.auth;
   const { transaction } = ctx;
+  await Document.lockForStructureChange(document, transaction);
+
   const cId = collectionId || document.collectionId;
   const previousOwnerIds = document.ownerIds ?? [];
   const permissionInheritanceChanged =
@@ -94,11 +96,12 @@ export default async function documentUpdater(
 
   if (permissionInheritanceChanged && inheritCollectionPermissions) {
     if (document.parentDocumentId) {
-      const parentDocument = await Document.unscoped().findByPk(
+      const parentDocument = await Document.findByPkWithCtx(
+        ctx,
         document.parentDocumentId,
         {
-          attributes: ["inheritCollectionPermissions"],
-          transaction,
+          includeContent: false,
+          includeViews: false,
         }
       );
 
@@ -294,10 +297,8 @@ export default async function documentUpdater(
     permissionInheritanceChanged ||
     document.collection !== collection
   ) {
-    return await Document.findByPk(document.id, {
-      userId: user.id,
+    return await Document.findByPkWithCtx(ctx, document.id, {
       rejectOnEmpty: true,
-      transaction,
     });
   }
 

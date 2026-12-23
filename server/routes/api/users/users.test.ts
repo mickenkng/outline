@@ -1,7 +1,8 @@
 import { faker } from "@faker-js/faker";
 import { EmailDisplay, Plan, TeamPreference, UserRole } from "@shared/types";
 import ConfirmUpdateEmail from "@server/emails/templates/ConfirmUpdateEmail";
-import { GroupUser, Team, TeamDomain } from "@server/models";
+import SignoutAllUsersTask from "@server/queues/tasks/SignoutAllUsersTask";
+import { Event, GroupUser, Team, TeamDomain } from "@server/models";
 import {
   buildTeam,
   buildAdmin,
@@ -309,8 +310,10 @@ describe("#users.list", () => {
     const body = await res.json();
     expect(res.status).toEqual(200);
     expect(body.data).toHaveLength(2);
-    expect(body.data[0].email).toEqual(undefined);
-    expect(body.data[1].email).toEqual(viewer.email);
+    const actor = body.data.find((u: { id: string }) => u.id === viewer.id);
+    const other = body.data.find((u: { id: string }) => u.id !== viewer.id);
+    expect(other.email).toEqual(undefined);
+    expect(actor.email).toEqual(viewer.email);
   });
 
   it("should allow member to view other user's email", async () => {
@@ -321,8 +324,10 @@ describe("#users.list", () => {
     const body = await res.json();
     expect(res.status).toEqual(200);
     expect(body.data).toHaveLength(2);
-    expect(body.data[0].email).toEqual(user.email);
-    expect(body.data[1].email).toEqual(member.email);
+    const actor = body.data.find((u: { id: string }) => u.id === member.id);
+    const other = body.data.find((u: { id: string }) => u.id !== member.id);
+    expect(other.email).toEqual(user.email);
+    expect(actor.email).toEqual(member.email);
   });
 
   it("should restrict viewer from viewing other user's details", async () => {
@@ -333,14 +338,14 @@ describe("#users.list", () => {
     const body = await res.json();
     expect(res.status).toEqual(200);
     expect(body.data).toHaveLength(2);
-    expect(body.data[0].language).toEqual(undefined);
-    expect(body.data[0].preferences).toEqual(undefined);
-    expect(body.data[0].notificationSettings).toEqual(undefined);
-    expect(body.data[1].language).toEqual(viewer.language);
-    expect(body.data[1].preferences).toEqual(viewer.preferences);
-    expect(body.data[1].notificationSettings).toEqual(
-      viewer.notificationSettings
-    );
+    const actor = body.data.find((u: { id: string }) => u.id === viewer.id);
+    const other = body.data.find((u: { id: string }) => u.id !== viewer.id);
+    expect(other.language).toEqual(undefined);
+    expect(other.preferences).toEqual(undefined);
+    expect(other.notificationSettings).toEqual(undefined);
+    expect(actor.language).toEqual(viewer.language);
+    expect(actor.preferences).toEqual(viewer.preferences);
+    expect(actor.notificationSettings).toEqual(viewer.notificationSettings);
   });
 
   it("should restrict member from viewing other user's details", async () => {
@@ -351,14 +356,14 @@ describe("#users.list", () => {
     const body = await res.json();
     expect(res.status).toEqual(200);
     expect(body.data).toHaveLength(2);
-    expect(body.data[0].language).toEqual(undefined);
-    expect(body.data[0].preferences).toEqual(undefined);
-    expect(body.data[0].notificationSettings).toEqual(undefined);
-    expect(body.data[1].language).toEqual(member.language);
-    expect(body.data[1].preferences).toEqual(member.preferences);
-    expect(body.data[1].notificationSettings).toEqual(
-      member.notificationSettings
-    );
+    const actor = body.data.find((u: { id: string }) => u.id === member.id);
+    const other = body.data.find((u: { id: string }) => u.id !== member.id);
+    expect(other.language).toEqual(undefined);
+    expect(other.preferences).toEqual(undefined);
+    expect(other.notificationSettings).toEqual(undefined);
+    expect(actor.language).toEqual(member.language);
+    expect(actor.preferences).toEqual(member.preferences);
+    expect(actor.notificationSettings).toEqual(member.notificationSettings);
   });
 
   it("should allow admin to view other user's details", async () => {
@@ -369,16 +374,14 @@ describe("#users.list", () => {
     const body = await res.json();
     expect(res.status).toEqual(200);
     expect(body.data).toHaveLength(2);
-    expect(body.data[0].language).toEqual(user.language);
-    expect(body.data[0].preferences).toEqual(user.preferences);
-    expect(body.data[0].notificationSettings).toEqual(
-      user.notificationSettings
-    );
-    expect(body.data[1].language).toEqual(admin.language);
-    expect(body.data[1].preferences).toEqual(admin.preferences);
-    expect(body.data[1].notificationSettings).toEqual(
-      admin.notificationSettings
-    );
+    const actor = body.data.find((u: { id: string }) => u.id === admin.id);
+    const other = body.data.find((u: { id: string }) => u.id !== admin.id);
+    expect(other.language).toEqual(user.language);
+    expect(other.preferences).toEqual(user.preferences);
+    expect(other.notificationSettings).toEqual(user.notificationSettings);
+    expect(actor.language).toEqual(admin.language);
+    expect(actor.preferences).toEqual(admin.preferences);
+    expect(actor.notificationSettings).toEqual(admin.notificationSettings);
   });
 });
 
@@ -751,6 +754,15 @@ describe("#users.list with emailDisplay none", () => {
       body: { sort: "email" },
     });
     expect(res.status).toEqual(403);
+  });
+
+  it("should not allow sorting by a column outside the allowlist", async () => {
+    const viewer = await buildViewer();
+
+    const res = await server.post("/api/users.list", viewer, {
+      body: { sort: "lastActiveIp" },
+    });
+    expect(res.status).toEqual(400);
   });
 
   it("should allow admins to filter by email", async () => {
@@ -1539,6 +1551,77 @@ describe("#users.suspend", () => {
     const body = await res.json();
     expect(res.status).toEqual(403);
     expect(body).toMatchSnapshot();
+  });
+});
+
+describe("#users.signout", () => {
+  it("should rotate the user's JWT secret", async () => {
+    const team = await buildTeam();
+    const admin = await buildAdmin({ teamId: team.id });
+    const user = await buildUser({ teamId: team.id });
+    const jwtSecret = user.jwtSecret;
+
+    const res = await server.post("/api/users.signout", admin, {
+      body: {
+        id: user.id,
+      },
+    });
+    expect(res.status).toEqual(200);
+
+    await user.reload();
+    expect(user.jwtSecret).not.toEqual(jwtSecret);
+    const event = await Event.findOne({
+      where: { name: "users.signout", userId: user.id },
+    });
+    expect(event?.actorId).toEqual(admin.id);
+  });
+
+  it("should not allow signing out a user in another team", async () => {
+    const admin = await buildAdmin();
+    const user = await buildUser();
+    const jwtSecret = user.jwtSecret;
+
+    const res = await server.post("/api/users.signout", admin, {
+      body: {
+        id: user.id,
+      },
+    });
+    expect(res.status).toEqual(403);
+
+    await user.reload();
+    expect(user.jwtSecret).toEqual(jwtSecret);
+  });
+
+  it("should require admin", async () => {
+    const team = await buildTeam();
+    const actor = await buildUser({ teamId: team.id });
+    const user = await buildUser({ teamId: team.id });
+
+    const res = await server.post("/api/users.signout", actor, {
+      body: {
+        id: user.id,
+      },
+    });
+    expect(res.status).toEqual(403);
+  });
+});
+
+describe("#users.signoutAll", () => {
+  it("should schedule a task to sign out the team", async () => {
+    const admin = await buildAdmin();
+    const schedule = vi.spyOn(SignoutAllUsersTask.prototype, "schedule");
+
+    const res = await server.post("/api/users.signoutAll", admin);
+    expect(res.status).toEqual(200);
+    expect(schedule).toHaveBeenCalledWith(
+      expect.objectContaining({ teamId: admin.teamId, actorId: admin.id })
+    );
+  });
+
+  it("should require admin", async () => {
+    const user = await buildUser();
+    const res = await server.post("/api/users.signoutAll", user);
+    expect(res.status).toEqual(403);
   });
 });
 

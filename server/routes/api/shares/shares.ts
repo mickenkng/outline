@@ -4,8 +4,10 @@ import { Op } from "sequelize";
 import { randomString } from "@shared/random";
 import { errToId } from "@shared/utils/error";
 import { QueryNotices, TeamPreference } from "@shared/types";
+import AuthenticationHelper from "@shared/helpers/AuthenticationHelper";
 import {
   AuthenticationError,
+  AuthorizationError,
   InvalidRequestError,
   NotFoundError,
 } from "@server/errors";
@@ -36,7 +38,7 @@ import { RateLimiterStrategy } from "@server/utils/RateLimiter";
 import { getTeamFromContext } from "@server/utils/passport";
 import { QueryHelper } from "@server/storage/QueryHelper";
 import { navigationNodeToSitemap } from "@server/utils/sitemap";
-import pagination from "../middlewares/pagination";
+import pagination, { stableOrder } from "../middlewares/pagination";
 import * as T from "./schema";
 import {
   loadPublicShare,
@@ -73,9 +75,11 @@ router.post(
       if (user) {
         [collection, document] = await Promise.all([
           collection
-            ? Collection.findByPk(collection.id, { userId: user.id })
+            ? Collection.unsafeFindByPk(collection.id, { userId: user.id })
             : null,
-          document ? Document.findByPk(document.id, { userId: user.id }) : null,
+          document
+            ? Document.unsafeFindByPk(document.id, { userId: user.id })
+            : null,
         ]);
       }
 
@@ -258,7 +262,7 @@ router.post(
     const [shares, total] = await Promise.all([
       Share.unscoped().findAll({
         ...options,
-        order: [[sort, direction]],
+        order: stableOrder(sort, direction),
         offset: ctx.state.pagination.offset,
         limit: ctx.state.pagination.limit,
       }),
@@ -298,14 +302,10 @@ router.post(
     authorize(user, "createShare", user.team);
 
     const collection = collectionId
-      ? await Collection.findByPk(collectionId, {
-          userId: user.id,
-        })
+      ? await Collection.findByPkWithCtx(ctx, collectionId)
       : null;
     const document = documentId
-      ? await Document.findByPk(documentId, {
-          userId: user.id,
-        })
+      ? await Document.findByPkWithCtx(ctx, documentId)
       : null;
 
     if (documentId && !document) {
@@ -314,6 +314,8 @@ router.post(
     if (collectionId && !collection) {
       throw NotFoundError();
     }
+
+    authorizeShareScope(ctx, !!collection);
 
     if (document) {
       authorize(user, "read", document);
@@ -410,6 +412,7 @@ router.post(
     }).findByPk(id);
 
     authorize(user, "update", share);
+    authorizeShareScope(ctx, !!share.collectionId);
 
     // Publishing a share includes child documents unless specified otherwise.
     if (published) {
@@ -634,7 +637,7 @@ router.get(
       subscription.documentId &&
       subscription.documentId !== share.documentId
     ) {
-      const doc = await Document.findByPk(subscription.documentId);
+      const doc = await Document.unsafeFindByPk(subscription.documentId);
       if (doc?.path) {
         redirectUrl = `${redirectUrl.replace(/\/$/, "")}${doc.path}`;
       }
@@ -651,6 +654,26 @@ router.get(
  * @param ctx The request context.
  * @returns The updated subscription, or undefined if the token is not valid.
  */
+/**
+ * Checks that the request credential is scoped to read the content a share exposes.
+ *
+ * @param ctx the request context.
+ * @param isCollection whether the share is for a collection.
+ * @throws AuthorizationError if the credential cannot read the shared content.
+ */
+const authorizeShareScope = (ctx: Context, isCollection: boolean) => {
+  const readPaths = isCollection
+    ? ["/api/collections.info", "/api/documents.info"]
+    : ["/api/documents.info"];
+  if (
+    !readPaths.every((path) =>
+      AuthenticationHelper.canAccess(path, ctx.auth.scope ?? ["*"])
+    )
+  ) {
+    throw AuthorizationError("API key does not have access to this resource");
+  }
+};
+
 const unsubscribeShare = async (ctx: Context<T.SharesUnsubscribeReq>) => {
   const { id, token } = ctx.input.query;
   const { transaction } = ctx;

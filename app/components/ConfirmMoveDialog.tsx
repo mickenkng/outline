@@ -25,8 +25,9 @@ import { AuthorizationError } from "~/utils/errors";
 export interface ConfirmMoveDialogProps {
   /** The normalized, descendant-pruned documents to move. */
   items: MovableDocumentItem[];
-  /** The destination collection model, if loaded. */
-  collection?: Collection;
+  /** The destination collection model or personal collection placeholder. */
+  collection?: Pick<Collection, "id" | "displayName" | "permission"> &
+    Partial<Pick<Collection, "sortedDocuments" | "documents">>;
   /** The destination collection ID. */
   collectionId: string;
   /** The parent document ID to move under, or null/undefined for collection root. */
@@ -57,7 +58,7 @@ function ConfirmMoveDialog({
   const { t } = useTranslation();
   const [isSaving, setIsSaving] = React.useState(false);
 
-  const destinationCollection = collection ?? collections.get(collectionId);
+  const destinationCollection = collections.get(collectionId) ?? collection;
 
   const accessMapping: Record<Partial<CollectionPermission> | "null", string> =
     {

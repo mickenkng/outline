@@ -73,20 +73,16 @@ async function documentRestorer(
   const destCollectionId = collectionId ?? sourceCollectionId;
 
   const srcCollection = sourceCollectionId
-    ? await Collection.findByPk(sourceCollectionId, {
-        userId: user.id,
+    ? await Collection.findByPkWithCtx(ctx, sourceCollectionId, {
         includeDocumentStructure: true,
         paranoid: false,
-        transaction,
       })
     : undefined;
 
   let destCollection = destCollectionId
-    ? await Collection.findByPk(destCollectionId, {
-        userId: user.id,
+    ? await Collection.findByPkWithCtx(ctx, destCollectionId, {
         includeDocumentStructure: true,
         paranoid: false,
-        transaction,
       })
     : undefined;
 
@@ -100,10 +96,8 @@ async function documentRestorer(
     can(user, "restore", destCollection)
   ) {
     await restoreDeletedCollectionForDocument(ctx, destCollection, document);
-    destCollection = await Collection.findByPk(destCollection.id, {
-      userId: user.id,
+    destCollection = await Collection.findByPkWithCtx(ctx, destCollection.id, {
       includeDocumentStructure: true,
-      transaction,
       rejectOnEmpty: true,
     });
   }

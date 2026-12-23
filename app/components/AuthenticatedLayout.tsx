@@ -29,6 +29,7 @@ import NotificationBadge from "./NotificationBadge";
 import { PortalContext } from "./Portal";
 import CommandBar from "./CommandBar";
 import { UndoPopup } from "./UndoPopup";
+import Presentation from "./Presentation";
 
 const SettingsSidebar = lazyWithRetry(
   () => import("~/components/Sidebar/Settings")
@@ -118,6 +119,7 @@ const AuthenticatedLayout: React.FC<Props> = ({ children }: Props) => {
               <RegisterKeyDown trigger="/" handler={goToSearch} />
               {children}
               <CommandBar />
+              <Presentation />
               <NotificationBadge />
               <UndoPopup />
             </Layout>

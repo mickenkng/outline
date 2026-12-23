@@ -1,5 +1,4 @@
 import passport from "@outlinewiki/koa-passport";
-import { addMonths } from "date-fns";
 import Koa from "koa";
 import bodyParser from "koa-body";
 import Router from "@koa/router";
@@ -18,23 +17,6 @@ const router = new Router();
 
 router.use(passport.initialize());
 
-// dynamically register available authentication provider routes
-void (async () => {
-  const resolvedRouters = await Promise.all(
-    AuthenticationHelper.providers.map((provider) =>
-      Promise.resolve(provider.value.router)
-    )
-  );
-
-  // The OAuth actor must come from the browser session, not a link.
-  router.use(authMiddleware({ optional: true, transports: ["cookie"] }));
-  for (const resolvedRouter of resolvedRouters) {
-    if (resolvedRouter) {
-      router.use("/", resolvedRouter.routes());
-    }
-  }
-})();
-
 router.get("/redirect", async (ctx: AppContext) => {
   const { token } = ctx.request.query;
   if (typeof token !== "string") {
@@ -44,7 +26,7 @@ router.get("/redirect", async (ctx: AppContext) => {
   // Transfer tokens are only accepted here, to be exchanged for a session.
   const { user, service } = await getUserForJWT(token, ["transfer"]);
 
-  const expires = addMonths(new Date(), 3);
+  const expires = user.team.sessionExpiresAt;
   const jwtToken = user.getSessionToken(expires, service);
 
   // ensure that the lastActiveAt on user is updated to prevent replay requests
@@ -90,6 +72,16 @@ router.get("/redirect", async (ctx: AppContext) => {
       : `${team?.url}/home`
   );
 });
+
+// The OAuth actor must come from the browser session, not a link.
+router.use(authMiddleware({ optional: true, transports: ["cookie"] }));
+
+// Mount each provider when ready, so a slow provider does not block the others.
+for (const provider of AuthenticationHelper.providers) {
+  void Promise.resolve(provider.value.router).then((resolvedRouter) => {
+    router.use("/", resolvedRouter.routes());
+  });
+}
 
 app.use(bodyParser());
 app.use(coalesceBody());

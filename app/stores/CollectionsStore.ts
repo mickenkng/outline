@@ -1,14 +1,13 @@
 import invariant from "invariant";
 import { isEmpty, orderBy, sortBy } from "es-toolkit/compat";
 import { action, computed, makeObservable, override, runInAction } from "mobx";
-import type { Filter } from "@shared/helpers/FilterHelper";
 import {
   CollectionPermission,
   type FileOperationFormat,
   SubscriptionType,
 } from "@shared/types";
 import Collection from "~/models/Collection";
-import type { PaginationParams, Properties } from "~/types";
+import type { Properties } from "~/types";
 import { client } from "~/utils/ApiClient";
 import IndexedStore from "./base/IndexedStore";
 import type RootStore from "./RootStore";
@@ -207,31 +206,14 @@ export default class CollectionsStore extends IndexedStore<Collection> {
     return result;
   }
 
-  fetchNamedPage = async (
-    request = "list",
-    options: (PaginationParams & { filters?: Filter[] }) | undefined
-  ): Promise<Collection[]> =>
-    this.fetchPaginated(`/collections.${request}`, options);
+  fetchArchived = this.listFetch("/collections.list", {
+    filters: [{ field: "archivedAt", operator: "isNotNull" }],
+  });
 
-  @action
-  fetchArchived = async (options?: PaginationParams): Promise<Collection[]> =>
-    this.fetchNamedPage("list", {
-      ...options,
-      filters: [{ field: "archivedAt", operator: "isNotNull" }],
-    });
-
-  /**
-   * Fetches soft-deleted collections for display and restoration in Trash.
-   *
-   * @param options optional pagination parameters.
-   * @returns a promise resolving to the fetched deleted collections.
-   */
-  @action
-  fetchDeleted = async (options?: PaginationParams): Promise<Collection[]> =>
-    this.fetchNamedPage("list", {
-      ...options,
-      filters: [{ field: "deletedAt", operator: "isNotNull" }],
-    });
+  /** Fetches soft-deleted collections for display and restoration in Trash. */
+  fetchDeleted = this.listFetch("/collections.list", {
+    filters: [{ field: "deletedAt", operator: "isNotNull" }],
+  });
 
   get(id: string = ""): Collection | undefined {
     return this.getByIdOrUrlId(id);

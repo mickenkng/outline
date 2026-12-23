@@ -7,7 +7,6 @@ import {
 import { DeprecationValidation } from "@shared/validations";
 import {
   Collection,
-  Document,
   Event,
   UserMembership,
   GroupMembership,
@@ -898,6 +897,31 @@ describe("#collections.add_user", () => {
     expect(membership.permission).toEqual(CollectionPermission.Admin);
   });
 
+  it("should record notify in the event data", async () => {
+    const admin = await buildAdmin();
+    const collection = await buildCollection({
+      teamId: admin.teamId,
+      userId: admin.id,
+      permission: null,
+    });
+    const anotherUser = await buildUser({ teamId: admin.teamId });
+
+    const res = await server.post("/api/collections.add_user", admin, {
+      body: { id: collection.id, userId: anotherUser.id, notify: false },
+    });
+
+    expect(res.status).toEqual(200);
+    const event = await Event.findOne({
+      where: {
+        name: "collections.add_user",
+        collectionId: collection.id,
+        userId: anotherUser.id,
+      },
+      rejectOnEmpty: true,
+    });
+    expect(event.data).toMatchObject({ isNew: true, notify: false });
+  });
+
   it("should add user to collection with manage permission", async () => {
     const user = await buildUser();
     const collection = await buildCollection({
@@ -1025,6 +1049,27 @@ describe("#collections.add_group", () => {
     expect(res.status).toEqual(200);
     await membership.reload();
     expect(membership.permission).toEqual(CollectionPermission.Admin);
+  });
+
+  it("should record notify in the event data", async () => {
+    const admin = await buildAdmin();
+    const collection = await buildCollection({
+      teamId: admin.teamId,
+      userId: admin.id,
+      permission: null,
+    });
+    const group = await buildGroup({ teamId: admin.teamId });
+
+    const res = await server.post("/api/collections.add_group", admin, {
+      body: { id: collection.id, groupId: group.id, notify: false },
+    });
+
+    expect(res.status).toEqual(200);
+    const event = await Event.findOne({
+      where: { name: "collections.add_group", collectionId: collection.id },
+      rejectOnEmpty: true,
+    });
+    expect(event.data).toMatchObject({ isNew: true, notify: false });
   });
 
   it("should add group to collection", async () => {
@@ -1633,7 +1678,7 @@ describe("#collections.info", () => {
     expect(body).toMatchSnapshot();
   });
 
-  it("should require authorization", async () => {
+  it("should return 404 for a collection in another team", async () => {
     const collection = await buildCollection();
     const user = await buildUser();
     const res = await server.post("/api/collections.info", user, {
@@ -1641,7 +1686,7 @@ describe("#collections.info", () => {
         id: collection.id,
       },
     });
-    expect(res.status).toEqual(403);
+    expect(res.status).toEqual(404);
   });
 });
 
@@ -2565,17 +2610,21 @@ describe("#collections.delete", () => {
     expect(collection.deprecatedReason).toBe("No longer needed");
   });
 
-  it("should delete published documents", async () => {
+  it("should move published documents to the trash", async () => {
     const team = await buildTeam();
     const admin = await buildAdmin({ teamId: team.id });
     const collection = await buildCollection({ teamId: team.id });
     // to ensure it isn't the last collection
-    await buildCollection({
+    const otherCollection = await buildCollection({
       teamId: admin.teamId,
       createdById: admin.id,
     });
-    // archived document should not be deleted
-    await buildDocument({
+    const document = await buildDocument({
+      teamId: team.id,
+      collectionId: collection.id,
+    });
+    const archivedDocument = await buildDocument({
+      teamId: team.id,
       collectionId: collection.id,
       archivedAt: new Date(),
     });
@@ -2584,16 +2633,26 @@ describe("#collections.delete", () => {
         id: collection.id,
       },
     });
-    const body = await res.json();
     expect(res.status).toEqual(200);
-    expect(body.success).toBe(true);
-    expect(
-      await Document.count({
-        where: {
-          collectionId: collection.id,
-        },
-      })
-    ).toEqual(1);
+    await document.reload({ paranoid: false });
+    await archivedDocument.reload({ paranoid: false });
+    expect(document.deletedAt).not.toBeNull();
+    expect(archivedDocument.deletedAt).not.toBeNull();
+
+    const deleted = await server.post("/api/documents.deleted", admin);
+    const deletedBody = await deleted.json();
+    expect(deletedBody.data.map((d: { id: string }) => d.id).sort()).toEqual(
+      [document.id, archivedDocument.id].sort()
+    );
+
+    const restore = await server.post("/api/documents.restore", admin, {
+      body: { id: archivedDocument.id, collectionId: otherCollection.id },
+    });
+    expect(restore.status).toEqual(200);
+    await archivedDocument.reload();
+    expect(archivedDocument.deletedAt).toBeNull();
+    expect(archivedDocument.archivedAt).toBeNull();
+    expect(archivedDocument.collectionId).toEqual(otherCollection.id);
   });
 
   it("allows deleting by admin collection group user", async () => {
@@ -3225,6 +3284,32 @@ describe("collection owners", () => {
     });
     expect(res.status).toEqual(400);
     expect(await ownerMembership(collection.id, guest.id)).toBeNull();
+  });
+
+  it("should not add a viewer that is already an owner as an owner", async () => {
+    const admin = await buildAdmin();
+    const viewer = await buildViewer({ teamId: admin.teamId });
+    const collection = await buildCollection({
+      teamId: admin.teamId,
+      userId: admin.id,
+      ownerIds: [viewer.id],
+    });
+    await UserMembership.create({
+      collectionId: collection.id,
+      userId: viewer.id,
+      createdById: admin.id,
+      permission: CollectionPermission.Read,
+    });
+
+    const res = await server.post("/api/collections.add_user", admin, {
+      body: { id: collection.id, userId: viewer.id, owner: true },
+    });
+    expect(res.status).toEqual(400);
+    const membership = await UserMembership.findOne({
+      where: { collectionId: collection.id, userId: viewer.id },
+      rejectOnEmpty: true,
+    });
+    expect(membership.permission).toEqual(CollectionPermission.Read);
   });
 
   it("should add an owner with collections.add_user", async () => {

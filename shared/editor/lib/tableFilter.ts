@@ -1,5 +1,6 @@
 import type { Node } from "prosemirror-model";
 import { TableMap } from "prosemirror-tables";
+import { cellBackgroundValue } from "./table";
 import {
   TableFilterOperator,
   TableSortDirection,
@@ -36,21 +37,26 @@ export function toFilterKey(value: string): string {
 }
 
 /**
- * Normalize a cell background color to lowercase hex, or empty string for no fill.
+ * Normalize a cell background color to its canonical preset name or lowercase
+ * hex, or empty string for no fill.
  *
  * @param color the color string or null/undefined.
  * @returns the normalized color key.
  */
 export function normalizeCellColor(color: string | null | undefined): string {
-  return color ? color.trim().toLowerCase() : NO_CELL_COLOR;
+  const trimmed = color?.trim();
+  if (!trimmed) {
+    return NO_CELL_COLOR;
+  }
+  return cellBackgroundValue(trimmed).toLowerCase();
 }
 
 /**
- * Get the background color hex string of a table cell, or null if it has no
+ * Get the normalized background color of a table cell, or null if it has no
  * background mark.
  *
  * @param cell the table cell node.
- * @returns the hex background color, or null.
+ * @returns the canonical preset name or hex background color, or null.
  */
 export function getCellBackgroundColor(cell: Node): string | null {
   const marks = cell.attrs.marks;
@@ -66,7 +72,7 @@ export function getCellBackgroundColor(cell: Node): string | null {
       typeof mark.attrs?.color === "string" &&
       mark.attrs.color.trim()
     ) {
-      return mark.attrs.color.trim().toLowerCase();
+      return normalizeCellColor(mark.attrs.color) || null;
     }
   }
 

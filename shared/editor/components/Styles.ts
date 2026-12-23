@@ -644,7 +644,8 @@ const noticeStyle = () => css`
       background: none;
     }
 
-    .${EditorStyleHelper.codeBlock}.with-line-numbers::after {
+    .${EditorStyleHelper.codeBlock}.with-line-numbers
+    .${EditorStyleHelper.codeBlockLineNumber} {
       background: var(--notice-code-background);
     }
 
@@ -1206,6 +1207,16 @@ th .image .${EditorStyleHelper.imageWrapper} img {
   margin-right: 2em;
   margin-bottom: 1em;
   clear: initial;
+}
+
+// Text beside a floated image on a narrow screen wraps too much, so stack it
+@media (max-width: ${breakpoints.tablet - 1}px) {
+  .image-left-50,
+  .image-right-50 {
+    float: none;
+    margin: 0 0 1em;
+    clear: both;
+  }
 }
 
 .image-full-width {
@@ -2520,7 +2531,7 @@ table {
 
   td[data-bgcolor],
   th[data-bgcolor] {
-    color: var(--cell-text-color);
+    color: var(--cell-text-color, ${props.theme.text});
     background: linear-gradient(var(--cell-bg-color), var(--cell-bg-color)), linear-gradient(${props.theme.background}, ${props.theme.background});
 
     p, a, p a {
@@ -3129,6 +3140,11 @@ th:has(> .${EditorStyleHelper.tableFilterButton}.active) {
   /* the padding overlaps the block above, which must stay clickable */
   pointer-events: none;
 
+  /* keeps the scrollbar visible and draggable after the pointer comes from the table */
+  &:hover {
+    pointer-events: auto;
+  }
+
   /* fades the block above behind the controls, it does not scroll with the table */
   &:has(.${EditorStyleHelper.tableGripColumn}) {
     background: linear-gradient(${transparentize(1, props.theme.background)}, ${transparentize(0.15, props.theme.background)} 50%) 0 0 / 100% ${TABLE_CONTROLS_HEIGHT}px no-repeat;
@@ -3304,6 +3320,31 @@ del {
   pre {
     overflow-x: hidden;
     white-space: pre-wrap;
+  }
+
+  // A page cannot scroll, so wide tables drop their column widths and wrap
+  // their content to fit the page instead of being cut off at the edge.
+  .${EditorStyleHelper.tableScrollable} {
+    overflow: visible;
+  }
+
+  table {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  col {
+    width: auto !important;
+  }
+
+  td,
+  th {
+    min-width: 0 !important;
+    overflow-wrap: anywhere;
+
+    .${EditorStyleHelper.codeWord} {
+      white-space: normal;
+    }
   }
 
   em,

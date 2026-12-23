@@ -17,12 +17,16 @@ import { determineIconType } from "@shared/utils/icon";
 import { LineDiffHelper } from "@shared/utils/LineDiffHelper";
 import { ProsemirrorDataHelper } from "@shared/utils/ProsemirrorDataHelper";
 import type { CommentMark } from "@shared/utils/ProsemirrorHelper";
+import type { DocxImage } from "@server/converters/DocxWriter";
+import { attachmentId, toDocx } from "@server/converters/DocxWriter";
 import { parser, serializer, schema } from "@server/editor";
 import { ValidationError } from "@server/errors";
 import { addTags } from "@server/logging/tracer";
 import { trace } from "@server/logging/tracing";
 import type { Template } from "@server/models";
-import { Collection, Document, Revision } from "@server/models";
+import { Attachment, Collection, Document, Revision } from "@server/models";
+import AttachmentHelper from "./AttachmentHelper";
+import { ImageHelper } from "./ImageHelper";
 import type { MentionAttrs } from "./ProsemirrorHelper";
 import { ProsemirrorHelper } from "./ProsemirrorHelper";
 import { TextHelper } from "./TextHelper";
@@ -82,6 +86,12 @@ export type HTMLOptions = {
   /** CSP nonce to apply to injected inline scripts */
   cspNonce?: string;
 };
+
+/** The most image data, in bytes, embedded in a Word export. */
+const maxDocxImageBytes = 50_000_000;
+
+/** Image types Word can show; others are not read from storage. */
+const docxImageTypes = ["image/png", "image/jpeg", "image/gif"];
 
 @trace()
 export class DocumentHelper {
@@ -501,6 +511,71 @@ export class DocumentHelper {
   }
 
   /**
+   * Returns the document or revision as a Word (.docx) file. Image attachments
+   * of the team are embedded up to a total size; other images become links.
+   *
+   * @param model the document or revision to convert.
+   * @param options.baseUrl the URL that relative links are resolved against.
+   * @returns the .docx file contents.
+   */
+  static async toDocx(
+    model: Document | Revision,
+    options: { baseUrl: string }
+  ): Promise<Buffer> {
+    const node = DocumentHelper.toProsemirror(model);
+    const document =
+      model instanceof Document ? model : await model.$get("document");
+
+    const ids = new Set<string>();
+    node.descendants((child) => {
+      const id =
+        child.type.name === "image" ? attachmentId(child.attrs.src) : undefined;
+      if (id) {
+        ids.add(id);
+      }
+    });
+
+    const images = new Map<string, DocxImage>();
+    const attachments = ids.size
+      ? await Attachment.findAll({
+          where: { teamId: document?.teamId, id: [...ids] },
+        })
+      : [];
+
+    let totalSize = 0;
+    for (const attachment of attachments) {
+      // BIGINT columns are returned as strings.
+      const size = Number(attachment.size);
+      const remaining = maxDocxImageBytes - totalSize;
+      if (
+        size > remaining ||
+        !docxImageTypes.includes(attachment.contentType)
+      ) {
+        continue;
+      }
+
+      // The stored size is from the client, so the read is capped as well.
+      const data = await AttachmentHelper.readBuffer(attachment, remaining);
+      if (data.length > remaining) {
+        continue;
+      }
+      const type = ImageHelper.detectType(data)?.extension;
+      const dimensions = ImageHelper.dimensions(data);
+      if ((type === "png" || type === "jpg" || type === "gif") && dimensions) {
+        images.set(attachment.id, { data, type, ...dimensions });
+        totalSize += data.length;
+      }
+    }
+
+    return toDocx(node, {
+      title: model.title,
+      baseUrl: options.baseUrl,
+      images,
+      headingPrefix: document?.getPreference(DocumentPreference.HeadingPrefix),
+    });
+  }
+
+  /**
    * Returns the document or collection as static HTML with its title. The
    * output is rendered from the schema without node components or styles, and
    * comment marks are removed because it is shown on public shares.
@@ -653,11 +728,14 @@ export class DocumentHelper {
           "The specified text was not found in the document"
         );
       }
-      const matchEnd = matchIndex + findText.length;
-
-      // Find which top-level blocks overlap the matched range
+      // Find which top-level blocks overlap the matched range. Trailing
+      // newlines that the replacement keeps are the next block's separator.
+      const overlapText = text.endsWith("\n")
+        ? findText.replace(/\n+$/, "")
+        : findText;
+      const overlapEnd = matchIndex + Math.max(overlapText.length, 1);
       const affected = blockMap.filter(
-        (b) => b.mdTo > matchIndex && b.mdFrom < matchEnd
+        (b) => b.mdTo > matchIndex && b.mdFrom < overlapEnd
       );
 
       if (affected.length === 0) {
@@ -669,6 +747,12 @@ export class DocumentHelper {
       const pmFrom = affected[0].pmFrom;
       const pmTo = affected[affected.length - 1].pmTo;
 
+      // Separator newlines past the last block are dropped from both sides.
+      const lastMdTo = affected[affected.length - 1].mdTo;
+      const overshoot = matchIndex + findText.length > lastMdTo;
+      const matchEnd = overshoot ? lastMdTo : matchIndex + findText.length;
+      const replacementText = overshoot ? text.replace(/\n+$/, "") : text;
+
       // Try a surgical patch that preserves sibling nodes and their rich
       // content. Falls back to a full markdown re-parse of the affected
       // blocks when a surgical patch is not possible.
@@ -678,7 +762,7 @@ export class DocumentHelper {
         matchEnd,
         nodeMdFrom: affected[0].mdFrom,
         nodeMdTo: affected[0].mdTo,
-        replacementText: text,
+        replacementText,
       };
 
       const surgicalResult =
@@ -696,7 +780,7 @@ export class DocumentHelper {
         const localMatchEnd = matchEnd - regionMdFrom;
         const modifiedRegion =
           regionMarkdown.slice(0, localMatchStart) +
-          text +
+          replacementText +
           regionMarkdown.slice(localMatchEnd);
         const newContent = parser.parse(modifiedRegion);
 
@@ -776,7 +860,8 @@ export class DocumentHelper {
   /**
    * Updates the collaborative state of a document to match the given content.
    * Documents without state are not changed, as state is derived from content
-   * when they are first opened.
+   * when they are first opened. Normalize `doc` with `withTrailingNode`, and
+   * hold a row lock on the document from reading state through the save.
    *
    * @param document The document to update.
    * @param doc The new content of the document.
@@ -1313,6 +1398,15 @@ export class DocumentHelper {
     const firstBlock = parsed.firstChild;
 
     if (parsed.childCount !== 1 || !firstBlock?.isTextblock) {
+      return undefined;
+    }
+
+    // A replacement that parses to another block type, such as a heading,
+    // changes the block itself.
+    if (
+      firstBlock.type !== schema.nodes.paragraph &&
+      firstBlock.type !== blockNode.type
+    ) {
       return undefined;
     }
 

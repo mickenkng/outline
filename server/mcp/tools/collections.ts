@@ -15,6 +15,7 @@ import {
 } from "@shared/validations";
 
 import {
+  authorizeScope,
   success,
   error,
   getActorFromContext,
@@ -378,7 +379,7 @@ export function collectionTools(server: McpServer, scopes: string[]) {
       {
         title: "Delete collection",
         description:
-          "Deletes a collection by its ID. Non-archived documents within the collection will also be deleted. Set archive to true to archive the collection instead of deleting it.",
+          "Deletes a collection by its ID. Published documents within the collection, including archived ones, will be moved to the trash. Set archive to true to archive the collection instead of deleting it.",
         annotations: {
           destructiveHint: true,
           idempotentHint: false,
@@ -409,6 +410,10 @@ export function collectionTools(server: McpServer, scopes: string[]) {
         "delete_collection",
         async ({ id, archive, reason }, context) => {
           try {
+            if (archive) {
+              authorizeScope("collections.archive", scopes);
+            }
+
             const ctx = buildAPIContext(context);
             const { user } = ctx.auth;
 

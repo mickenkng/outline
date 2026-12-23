@@ -16,6 +16,7 @@ import { ProsemirrorHelper } from "@server/models/helpers/ProsemirrorHelper";
 import { TextHelper } from "@server/models/helpers/TextHelper";
 import { authorize } from "@server/policies";
 import { presentComment, presentPolicies } from "@server/presenters";
+import { sequelize } from "@server/storage/database";
 import type { Context } from "@server/types";
 import { toHookContext } from "@server/context";
 import { RateLimiterStrategy } from "@server/utils/RateLimiter";
@@ -30,7 +31,6 @@ router.post(
   auth(),
   commentingEnabled(),
   validate(T.CommentsCreateSchema),
-  transaction(),
   async (ctx: Context<T.CommentsCreateReq>) => {
     const {
       id,
@@ -42,17 +42,14 @@ router.post(
       anchorNodeId,
     } = ctx.input.body;
     const { user } = ctx.auth;
-    const { transaction } = ctx;
     const anchored = !!(anchorText || anchorNodeId);
 
-    let document = await Document.findByPk(documentId, {
-      userId: user.id,
-      transaction,
+    let document = await Document.findByPkWithCtx(ctx, documentId, {
       includeContent: false,
     });
     authorize(user, "comment", document);
 
-    // Fetch remote images before the row lock below, as this can be slow.
+    // Fetch remote images before the transaction opens, as this can be slow.
     const text = ctx.input.body.text
       ? await TextHelper.replaceImagesWithAttachments(
           ctx,
@@ -66,73 +63,75 @@ router.post(
 
     const commentId = id || uuidv4();
 
-    if (anchored) {
-      // Acquire the row lock on the document directly when anchoring so a
-      // concurrent inline comment can't overwrite our state update.
-      await Document.unscoped().findOne({
-        where: { id: documentId },
-        attributes: ["id"],
-        transaction,
-        lock: transaction.LOCK.NO_KEY_UPDATE,
-      });
+    await sequelize.transaction(async (transaction) => {
+      ctx.transaction = transaction;
 
-      document = await Document.findByPk(documentId, {
-        userId: user.id,
-        transaction,
-        includeState: true,
-        includeContent: true,
-      });
-      authorize(user, "comment", document);
+      if (anchored) {
+        // Acquire the row lock on the document directly when anchoring so a
+        // concurrent inline comment can't overwrite our state update.
+        await Document.unscoped().findOne({
+          where: { id: documentId },
+          attributes: ["id"],
+          transaction,
+          lock: transaction.LOCK.NO_KEY_UPDATE,
+        });
 
-      const docState = DocumentHelper.toState(document);
+        document = await Document.findByPkWithCtx(ctx, documentId, {
+          includeState: true,
+          includeContent: true,
+        });
+        authorize(user, "comment", document);
 
-      const updated = anchorText
-        ? ProsemirrorHelper.applyCommentMarkByText({
-            docState,
-            anchorText,
-            commentId,
-            userId: user.id,
-            prefix: anchorPrefix,
-            suffix: anchorSuffix,
-          })
-        : anchorNodeId
-          ? ProsemirrorHelper.applyCommentMarkByNode({
+        const docState = DocumentHelper.toState(document);
+
+        const updated = anchorText
+          ? ProsemirrorHelper.applyCommentMarkByText({
               docState,
-              anchorNodeId,
+              anchorText,
               commentId,
               userId: user.id,
+              prefix: anchorPrefix,
+              suffix: anchorSuffix,
             })
-          : null;
+          : anchorNodeId
+            ? ProsemirrorHelper.applyCommentMarkByNode({
+                docState,
+                anchorNodeId,
+                commentId,
+                userId: user.id,
+              })
+            : null;
 
-      if (!updated) {
-        throw ValidationError(
-          "Could not anchor comment to the provided location in the document"
+        if (!updated) {
+          throw ValidationError(
+            "Could not anchor comment to the provided location in the document"
+          );
+        }
+
+        // Save with hooks enabled so the AfterUpdate hook notifies the
+        // collaboration server, but silently so the document is not marked
+        // as updated by adding a comment.
+        await document.update(
+          { state: updated.state, content: updated.content },
+          { ...toHookContext(ctx), transaction, silent: true }
         );
       }
 
-      // Save with hooks enabled so the AfterUpdate hook notifies the
-      // collaboration server, but silently so the document is not marked
-      // as updated by adding a comment.
-      await document.update(
-        { state: updated.state, content: updated.content },
-        { ...toHookContext(ctx), transaction, silent: true }
-      );
-    }
+      const comment = await Comment.createWithCtx(ctx, {
+        id: commentId,
+        data,
+        createdById: user.id,
+        documentId,
+        parentCommentId,
+      });
 
-    const comment = await Comment.createWithCtx(ctx, {
-      id: commentId,
-      data,
-      createdById: user.id,
-      documentId,
-      parentCommentId,
+      comment.createdBy = user;
+
+      ctx.body = {
+        data: presentComment(comment),
+        policies: presentPolicies(user, [comment]),
+      };
     });
-
-    comment.createdBy = user;
-
-    ctx.body = {
-      data: presentComment(comment),
-      policies: presentPolicies(user, [comment]),
-    };
   }
 );
 
@@ -148,8 +147,7 @@ router.post(
     const comment = await Comment.findByPk(id, {
       rejectOnEmpty: true,
     });
-    const document = await Document.findByPk(comment.documentId, {
-      userId: user.id,
+    const document = await Document.findByPkWithCtx(ctx, comment.documentId, {
       // The body is only needed to resolve the anchor text.
       includeContent: !!includeAnchorText,
     });
@@ -187,16 +185,13 @@ router.post(
     let document: Document | null = null;
     let collection: Collection | null = null;
     if (documentId) {
-      document = await Document.findByPk(documentId, {
-        userId: user.id,
+      document = await Document.findByPkWithCtx(ctx, documentId, {
         // The body is only needed to resolve anchor text for each comment.
         includeContent: !!includeAnchorText,
       });
       authorize(user, "read", document);
     } else if (collectionId) {
-      collection = await Collection.findByPk(collectionId, {
-        userId: user.id,
-      });
+      collection = await Collection.findByPkWithCtx(ctx, collectionId);
       authorize(user, "readDocument", collection);
     }
 
@@ -227,74 +222,84 @@ router.post(
   auth(),
   commentingEnabled(),
   validate(T.CommentsUpdateSchema),
-  transaction(),
   async (ctx: Context<T.CommentsUpdateReq>) => {
     const { id } = ctx.input.body;
     const { user } = ctx.auth;
-    const { transaction } = ctx;
+    let text: string | undefined;
 
-    const comment = await Comment.findByPk(id, {
-      transaction,
-      rejectOnEmpty: true,
-      lock: {
-        level: transaction.LOCK.NO_KEY_UPDATE,
-        of: Comment,
-      },
-    });
-    const document = await Document.findByPk(comment.documentId, {
-      userId: user.id,
-      transaction,
-      includeContent: false,
-    });
-    authorize(user, "update", comment);
-    authorize(user, "comment", document);
+    // Fetch remote images before the transaction opens, as this can be slow.
+    if (ctx.input.body.text) {
+      const comment = await Comment.findByPk(id, { rejectOnEmpty: true });
+      const document = await Document.findByPkWithCtx(ctx, comment.documentId, {
+        includeContent: false,
+      });
+      authorize(user, "update", comment);
+      authorize(user, "comment", document);
 
-    const text = ctx.input.body.text
-      ? await TextHelper.replaceImagesWithAttachments(
-          ctx,
-          ctx.input.body.text,
-          user
-        )
-      : undefined;
+      text = await TextHelper.replaceImagesWithAttachments(
+        ctx,
+        ctx.input.body.text,
+        user
+      );
+    }
+
     const data = text
       ? commentParser.parse(text).toJSON()
       : ctx.input.body.data;
 
-    let newMentionIds: string[] = [];
+    await sequelize.transaction(async (transaction) => {
+      ctx.transaction = transaction;
 
-    if (data !== undefined) {
-      const existingMentionIds = ProsemirrorHelper.parseMentions(
-        ProsemirrorHelper.toProsemirror(comment.data),
-        { type: MentionType.User }
-      ).map((mention) => mention.id);
-      const updatedMentionIds = ProsemirrorHelper.parseMentions(
-        ProsemirrorHelper.toProsemirror(data),
-        { type: MentionType.User }
-      ).map((mention) => mention.id);
+      const comment = await Comment.findByPk(id, {
+        transaction,
+        rejectOnEmpty: true,
+        lock: {
+          level: transaction.LOCK.NO_KEY_UPDATE,
+          of: Comment,
+        },
+      });
+      const document = await Document.findByPkWithCtx(ctx, comment.documentId, {
+        includeContent: false,
+      });
+      authorize(user, "update", comment);
+      authorize(user, "comment", document);
 
-      const existingGroupMentionIds = ProsemirrorHelper.parseMentions(
-        ProsemirrorHelper.toProsemirror(comment.data),
-        { type: MentionType.Group }
-      ).map((mention) => mention.id);
-      const updatedGroupMentionIds = ProsemirrorHelper.parseMentions(
-        ProsemirrorHelper.toProsemirror(data),
-        { type: MentionType.Group }
-      ).map((mention) => mention.id);
+      let newMentionIds: string[] = [];
 
-      newMentionIds = [
-        ...difference(updatedMentionIds, existingMentionIds),
-        ...difference(updatedGroupMentionIds, existingGroupMentionIds),
-      ];
+      if (data !== undefined) {
+        const existingMentionIds = ProsemirrorHelper.parseMentions(
+          ProsemirrorHelper.toProsemirror(comment.data),
+          { type: MentionType.User }
+        ).map((mention) => mention.id);
+        const updatedMentionIds = ProsemirrorHelper.parseMentions(
+          ProsemirrorHelper.toProsemirror(data),
+          { type: MentionType.User }
+        ).map((mention) => mention.id);
 
-      comment.data = data;
-    }
+        const existingGroupMentionIds = ProsemirrorHelper.parseMentions(
+          ProsemirrorHelper.toProsemirror(comment.data),
+          { type: MentionType.Group }
+        ).map((mention) => mention.id);
+        const updatedGroupMentionIds = ProsemirrorHelper.parseMentions(
+          ProsemirrorHelper.toProsemirror(data),
+          { type: MentionType.Group }
+        ).map((mention) => mention.id);
 
-    await comment.saveWithCtx(ctx, undefined, { data: { newMentionIds } });
+        newMentionIds = [
+          ...difference(updatedMentionIds, existingMentionIds),
+          ...difference(updatedGroupMentionIds, existingGroupMentionIds),
+        ];
 
-    ctx.body = {
-      data: presentComment(comment),
-      policies: presentPolicies(user, [comment]),
-    };
+        comment.data = data;
+      }
+
+      await comment.saveWithCtx(ctx, undefined, { data: { newMentionIds } });
+
+      ctx.body = {
+        data: presentComment(comment),
+        policies: presentPolicies(user, [comment]),
+      };
+    });
   }
 );
 
@@ -317,8 +322,7 @@ router.post(
         of: Comment,
       },
     });
-    const document = await Document.findByPk(comment.documentId, {
-      userId: user.id,
+    const document = await Document.findByPkWithCtx(ctx, comment.documentId, {
       includeContent: false,
     });
     authorize(user, "delete", comment);
@@ -351,8 +355,7 @@ router.post(
         of: Comment,
       },
     });
-    const document = await Document.findByPk(comment.documentId, {
-      userId: user.id,
+    const document = await Document.findByPkWithCtx(ctx, comment.documentId, {
       includeContent: false,
     });
     authorize(user, "resolve", comment);
@@ -387,8 +390,7 @@ router.post(
         of: Comment,
       },
     });
-    const document = await Document.findByPk(comment.documentId, {
-      userId: user.id,
+    const document = await Document.findByPkWithCtx(ctx, comment.documentId, {
       includeContent: false,
     });
     authorize(user, "unresolve", comment);
@@ -424,9 +426,7 @@ router.post(
         of: Comment,
       },
     });
-    const document = await Document.findByPk(comment.documentId, {
-      userId: user.id,
-      transaction,
+    const document = await Document.findByPkWithCtx(ctx, comment.documentId, {
       includeContent: false,
     });
 
@@ -480,9 +480,7 @@ router.post(
         of: Comment,
       },
     });
-    const document = await Document.findByPk(comment.documentId, {
-      userId: user.id,
-      transaction,
+    const document = await Document.findByPkWithCtx(ctx, comment.documentId, {
       includeContent: false,
     });
 

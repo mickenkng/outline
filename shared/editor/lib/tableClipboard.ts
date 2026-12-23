@@ -1,10 +1,17 @@
 import { mix, parseToRgb, readableColor, transparentize } from "polished";
 import type { DefaultTheme } from "styled-components";
 import { light } from "../../styles/theme";
-import { validateColorHex } from "../../utils/color";
+import {
+  cellBackgroundPresets,
+  findPreset,
+  highlightPresets,
+  textColorPresets,
+  validateColorHex,
+} from "../../utils/color";
 
 /** Resolved solid colors and typography applied inline to copied table HTML. */
 export interface TableClipboardTheme {
+  isDark: boolean;
   background: string;
   text: string;
   textSecondary: string;
@@ -97,6 +104,7 @@ export function resolveTableClipboardTheme(
     : compositeOver(safeTransparentize(0.75, rawDivider), background);
 
   return {
+    isDark,
     background,
     text: compositeOver(rawText, background),
     textSecondary: compositeOver(rawTextSecondary, background),
@@ -305,12 +313,22 @@ function styleTableCell(
 ): void {
   const isHeader = cell.tagName.toLowerCase() === "th";
   const rawBg = cell.getAttribute("data-bgcolor");
-  const hasCustomBg = typeof rawBg === "string" && validateColorHex(rawBg);
+  const presetBg = rawBg ? findPreset(cellBackgroundPresets, rawBg) : undefined;
+  const hasCustomHexBg =
+    !presetBg && typeof rawBg === "string" && validateColorHex(rawBg);
+  const hasCustomBg = Boolean(presetBg || hasCustomHexBg);
 
   let solidBg: string;
   let textColor: string;
 
-  if (hasCustomBg) {
+  if (presetBg) {
+    // Theme presets are designed to pair with the active theme's text color.
+    solidBg = compositeOver(
+      theme.isDark ? presetBg.dark : presetBg.light,
+      theme.background
+    );
+    textColor = theme.text;
+  } else if (hasCustomHexBg && rawBg) {
     solidBg = compositeOver(rawBg, theme.background);
 
     // Match Outline's `setCellAttrs` contrast calculation against the cell color.
@@ -401,6 +419,19 @@ function styleCellInnerContent(
     if (mark.closest("td, th") !== cell) {
       return;
     }
+    const preset = findPreset(
+      highlightPresets,
+      mark.getAttribute("data-color") ?? ""
+    );
+    if (preset) {
+      const solidMarkBg = compositeOver(
+        theme.isDark ? preset.dark : preset.light,
+        solidBg
+      );
+      mark.style.backgroundColor = solidMarkBg;
+      mark.style.color = theme.text;
+      return;
+    }
     const rawMarkBg = mark.style.backgroundColor;
     if (rawMarkBg) {
       const solidMarkBg = compositeOver(rawMarkBg, solidBg);
@@ -408,6 +439,25 @@ function styleCellInnerContent(
       mark.style.color = compositeOver(
         safeReadableColor(solidMarkBg),
         solidMarkBg
+      );
+    }
+  });
+
+  const textColorSpans = cell.querySelectorAll<HTMLElement>(
+    "span[data-text-color]"
+  );
+  textColorSpans.forEach((span) => {
+    if (span.closest("td, th") !== cell) {
+      return;
+    }
+    const preset = findPreset(
+      textColorPresets,
+      span.getAttribute("data-text-color") ?? ""
+    );
+    if (preset) {
+      span.style.color = compositeOver(
+        theme.isDark ? preset.dark : preset.light,
+        solidBg
       );
     }
   });

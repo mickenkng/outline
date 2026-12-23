@@ -16,6 +16,7 @@ import { determineIconType } from "@shared/utils/icon";
 import parseDocumentSlug from "@shared/utils/parseDocumentSlug";
 import type Document from "~/models/Document";
 import type Revision from "~/models/Revision";
+import ConfirmationDialog from "~/components/ConfirmationDialog";
 import { useDocumentContext } from "~/components/DocumentContext";
 import DocumentMove from "~/components/DocumentExplorer/DocumentMove";
 import DocumentPublish from "~/scenes/DocumentPublish";
@@ -105,10 +106,16 @@ function DocumentScene({
   const {
     isUploading,
     isSaving,
+    isDiscarding,
     isPublishing,
     isEditorDirty,
     isEmpty,
     onSave,
+    onDiscard,
+    hasChangesToDiscard,
+    setAutosaveSuppressed,
+    onEditorSynced,
+    handleBlurTitle,
     replaceSelection,
     handleSelectTemplate,
     handleChangeTitle,
@@ -117,7 +124,40 @@ function DocumentScene({
     onFileUploadStop,
   } = useDocumentSave({ document, editorRef, readOnly });
 
+  const handleDiscard = useCallback(() => {
+    if (!hasChangesToDiscard()) {
+      void onDiscard();
+      return;
+    }
+
+    setAutosaveSuppressed(true);
+
+    dialogs.openModal({
+      title: t("Discard changes?"),
+      content: (
+        <ConfirmationDialog
+          onSubmit={async () => {
+            await onDiscard();
+            toast.success(t("Changes discarded"));
+          }}
+          submitText={t("Discard")}
+          savingText={`${t("Discarding")}…`}
+          danger
+        >
+          {t(
+            "Are you sure you want to discard your changes? Any edits made during this session will be lost."
+          )}
+        </ConfirmationDialog>
+      ),
+      onClose: () => {
+        setAutosaveSuppressed(false);
+      },
+    });
+  }, [dialogs, hasChangesToDiscard, onDiscard, setAutosaveSuppressed, t]);
+
   const onSynced = useCallback(async () => {
+    onEditorSynced();
+
     const restore = history.location.state?.restore;
     const revisionId = history.location.state?.revisionId;
     const editor = editorRef.current;
@@ -158,7 +198,7 @@ function DocumentScene({
       );
       toast.success(t("Document restored"));
     }
-  }, [replaceSelection, t, history, document.path]);
+  }, [onEditorSynced, replaceSelection, t, history, document.path]);
 
   const onUndoRedo = useCallback(
     (event: KeyboardEvent) => {
@@ -397,7 +437,7 @@ function DocumentScene({
       />
       <Background column auto onDragOver={handleDragOver} onDrop={handleDrop}>
         <PageTitle title={pageTitle} favicon={favicon} />
-        {(isUploading || isSaving) && <LoadingIndicator />}
+        {(isUploading || isSaving || isDiscarding) && <LoadingIndicator />}
         <Container column auto>
           {!readOnly && (
             <Prompt
@@ -414,6 +454,7 @@ function DocumentScene({
               isDraft={document.isDraft}
               isEditing={!readOnly && !!user?.separateEditMode}
               isSaving={isSaving}
+              isDiscarding={isDiscarding}
               isPublishing={isPublishing}
               publishingIsDisabled={
                 document.isSaving || isPublishing || isEmpty
@@ -421,6 +462,7 @@ function DocumentScene({
               savingIsDisabled={document.isSaving || isEmpty}
               onSelectTemplate={handleSelectTemplate}
               onSave={onSave}
+              onDiscard={handleDiscard}
             />
           )}
           <Main
@@ -476,6 +518,7 @@ function DocumentScene({
                       onCreateLink={onCreateLink}
                       onChangeTitle={handleChangeTitle}
                       onChangeIcon={handleChangeIcon}
+                      onBlurTitle={handleBlurTitle}
                       onSave={onSave}
                       onPublish={onPublish}
                       onCancel={goBack}

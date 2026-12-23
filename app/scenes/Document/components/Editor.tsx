@@ -61,6 +61,7 @@ type Props = Omit<EditorProps, "editorStyle"> & {
     autosave?: boolean;
     publish?: boolean;
   }) => void;
+  onBlurTitle?: () => void;
   children?: React.ReactNode;
   ref?: React.Ref<SharedEditor>;
 };
@@ -88,6 +89,7 @@ function DocumentEditor(props: Props) {
     document,
     onChangeTitle,
     onChangeIcon,
+    onBlurTitle,
     isDraft,
     readOnly,
     children,
@@ -122,8 +124,13 @@ function DocumentEditor(props: Props) {
   // Save document when blurring title, but delay so that if clicking on a
   // button this is allowed to execute first.
   const handleBlur = React.useCallback(() => {
+    if (onBlurTitle) {
+      onBlurTitle();
+      return;
+    }
+
     setTimeout(() => props.onSave({ autosave: true }), 250);
-  }, [props]);
+  }, [onBlurTitle, props]);
 
   const handleGoToNextInput = React.useCallback(
     (insertParagraph: boolean) => {

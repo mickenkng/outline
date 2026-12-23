@@ -1,5 +1,10 @@
 import { observer } from "mobx-react";
-import { DoneIcon, TableOfContentsIcon, EditIcon } from "outline-icons";
+import {
+  CloseIcon,
+  DoneIcon,
+  TableOfContentsIcon,
+  EditIcon,
+} from "outline-icons";
 import { useState, useCallback, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
@@ -48,6 +53,7 @@ type Props = {
   isDraft: boolean;
   isEditing: boolean;
   isSaving: boolean;
+  isDiscarding?: boolean;
   isPublishing: boolean;
   publishingIsDisabled: boolean;
   savingIsDisabled: boolean;
@@ -57,6 +63,7 @@ type Props = {
     publish?: boolean;
     autosave?: boolean;
   }) => void;
+  onDiscard?: () => void;
 };
 
 function DocumentHeader({
@@ -64,10 +71,13 @@ function DocumentHeader({
   revision,
   isEditing,
   isDraft,
+  isSaving,
+  isDiscarding = false,
   savingIsDisabled,
   publishingIsDisabled,
   onSelectTemplate,
   onSave,
+  onDiscard,
 }: Props) {
   const { t } = useTranslation();
   const { ui } = useStores();
@@ -220,23 +230,40 @@ function DocumentHeader({
             </Action>
           )}
           {isEditing && (
-            <Action>
-              <Tooltip
-                content={saveLabel}
-                shortcut={`${metaDisplay}+enter`}
-                side="bottom"
-              >
-                <Button
-                  onClick={handleSave}
-                  disabled={savingIsDisabled}
-                  neutral={isDraft || isMobile}
-                  icon={isMobile ? <DoneIcon /> : undefined}
-                  aria-label={isMobile ? saveLabel : undefined}
+            <>
+              {onDiscard && (
+                <Action>
+                  <Tooltip content={t("Discard changes")} side="bottom">
+                    <Button
+                      onClick={onDiscard}
+                      disabled={isSaving || isDiscarding}
+                      neutral
+                      icon={isMobile ? <CloseIcon /> : undefined}
+                      aria-label={isMobile ? t("Discard") : undefined}
+                    >
+                      {isMobile ? null : t("Discard")}
+                    </Button>
+                  </Tooltip>
+                </Action>
+              )}
+              <Action>
+                <Tooltip
+                  content={saveLabel}
+                  shortcut={`${metaDisplay}+enter`}
+                  side="bottom"
                 >
-                  {isMobile ? null : saveLabel}
-                </Button>
-              </Tooltip>
-            </Action>
+                  <Button
+                    onClick={handleSave}
+                    disabled={savingIsDisabled || isDiscarding}
+                    neutral={isDraft || isMobile}
+                    icon={isMobile ? <DoneIcon /> : undefined}
+                    aria-label={isMobile ? saveLabel : undefined}
+                  >
+                    {isMobile ? null : saveLabel}
+                  </Button>
+                </Tooltip>
+              </Action>
+            </>
           )}
           {can.update &&
             !isEditing &&

@@ -8,6 +8,7 @@ import type {
 } from "prosemirror-model";
 import type { Command } from "prosemirror-state";
 import { NodeSelection, Plugin, TextSelection } from "prosemirror-state";
+import type { EditorView } from "prosemirror-view";
 import * as React from "react";
 import { getEventFiles } from "../../utils/files";
 import { sanitizeImageSrc, sanitizeUrl } from "../../utils/urls";
@@ -128,6 +129,75 @@ export const downloadImageNode = async (
     }
   }
 };
+
+/**
+ * Find the editable caption element of the currently NodeSelected image, if any.
+ *
+ * @param view - the active editor view.
+ * @returns the caption element, or null when no editable image with a caption is selected.
+ */
+function findSelectedImageCaption(view: EditorView): HTMLElement | null {
+  if (!view.editable) {
+    return null;
+  }
+
+  const { selection } = view.state;
+  if (
+    !(selection instanceof NodeSelection) ||
+    selection.node.type.name !== "image"
+  ) {
+    return null;
+  }
+
+  const nodeDom = view.nodeDOM(selection.from);
+  if (!(nodeDom instanceof HTMLElement)) {
+    return null;
+  }
+
+  const caption = nodeDom.querySelector<HTMLElement>(
+    `.${EditorStyleHelper.imageCaption}`
+  );
+  if (!caption || caption.getAttribute("contenteditable") === "false") {
+    return null;
+  }
+
+  return caption;
+}
+
+/**
+ * Move focus to an image caption, place the caret at the end of its text, and
+ * optionally insert typed text so typing on a selected image edits its caption.
+ *
+ * @param caption - the contentEditable caption element.
+ * @param text - optional text to insert at the end of the caption.
+ */
+function focusCaptionAndInsertText(caption: HTMLElement, text?: string): void {
+  caption.focus();
+
+  const domSelection = window.getSelection();
+  const range = document.createRange();
+  range.selectNodeContents(caption);
+  range.collapse(false);
+  domSelection?.removeAllRanges();
+  domSelection?.addRange(range);
+
+  if (!text) {
+    return;
+  }
+
+  const inserted =
+    typeof document.execCommand === "function" &&
+    document.execCommand("insertText", false, text);
+
+  if (!inserted) {
+    const textNode = document.createTextNode(text);
+    range.insertNode(textNode);
+    range.setStartAfter(textNode);
+    range.collapse(true);
+    domSelection?.removeAllRanges();
+    domSelection?.addRange(range);
+  }
+}
 
 export default class Image extends SimpleImage {
   declare options: SimpleImage["options"] & {
@@ -428,7 +498,55 @@ export default class Image extends SimpleImage {
               }
             }
 
+            // Typing while an image is selected should edit its caption
+            // instead of replacing the image node (and breaking any image row).
+            const caption = findSelectedImageCaption(view);
+            if (!caption) {
+              return false;
+            }
+
+            if (
+              event.target instanceof Node &&
+              caption.contains(event.target)
+            ) {
+              return false;
+            }
+
+            // AltGr is reported as Ctrl+Alt on Windows, but types a character.
+            const isShortcut =
+              (event.ctrlKey || event.metaKey || event.altKey) &&
+              !event.getModifierState?.("AltGraph");
+            if (isShortcut) {
+              return false;
+            }
+
+            if (
+              event.key === "Dead" ||
+              event.key === "Process" ||
+              event.isComposing
+            ) {
+              focusCaptionAndInsertText(caption);
+              return false;
+            }
+
+            if (Array.from(event.key).length === 1) {
+              focusCaptionAndInsertText(caption, event.key);
+              event.preventDefault();
+              event.stopPropagation();
+              return true;
+            }
+
             return false;
+          },
+          handleTextInput: (view, _from, _to, text) => {
+            // Fallback for IME / virtual keyboard text input when an image is selected.
+            const caption = findSelectedImageCaption(view);
+            if (!caption) {
+              return false;
+            }
+
+            focusCaptionAndInsertText(caption, text);
+            return true;
           },
         },
       }),
@@ -459,7 +577,7 @@ export default class Image extends SimpleImage {
     ({ node, getPos }: ComponentProps) =>
     (event: React.KeyboardEvent<HTMLParagraphElement>) => {
       // Pressing Enter in the caption field should move the cursor/selection
-      // below the image and create a new paragraph.
+      // below the image (or image row) and create a new paragraph.
       if (event.key === "Enter") {
         event.preventDefault();
 
@@ -470,6 +588,24 @@ export default class Image extends SimpleImage {
         }
 
         const $pos = view.state.doc.resolve(pos + node.nodeSize);
+        const row =
+          $pos.depth >= 1 && $pos.parent.type.name === "paragraph"
+            ? getImageRow($pos.parent, $pos.before())
+            : null;
+
+        if (row && row.length > 1) {
+          const afterRow = $pos.after();
+          const paragraph = view.state.schema.nodes.paragraph.create();
+          const tr = view.state.tr.insert(afterRow, paragraph);
+          view.dispatch(
+            tr
+              .setSelection(TextSelection.create(tr.doc, afterRow + 1))
+              .scrollIntoView()
+          );
+          view.focus();
+          return;
+        }
+
         view.dispatch(
           view.state.tr
             .setSelection(TextSelection.near($pos))

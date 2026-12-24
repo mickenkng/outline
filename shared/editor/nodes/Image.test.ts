@@ -235,3 +235,218 @@ describe.runIf(typeof document !== "undefined")(
     });
   }
 );
+
+describe.runIf(typeof document !== "undefined")(
+  "Image node typing redirects to caption",
+  () => {
+    const createSelectedRowImageView = async (options?: {
+      alt?: string;
+      editable?: boolean;
+      selectedIndex?: 0 | 1;
+    }) => {
+      const { EditorState, NodeSelection } = await import("prosemirror-state");
+      const { EditorView } = await import("prosemirror-view");
+      const { schema } = await import("../../test/editor");
+      const { default: Image } = await import("./Image");
+      const { EditorStyleHelper } = await import("../styles/EditorStyleHelper");
+
+      const imageExtension = new Image();
+      const doc = schema.nodes.doc.create(null, [
+        schema.nodes.paragraph.create(null, [
+          schema.nodes.image.create({
+            src: "https://example.com/a.png",
+            width: 300,
+            height: 200,
+            alt: options?.alt ?? null,
+          }),
+          schema.nodes.image.create({
+            src: "https://example.com/b.png",
+            width: 300,
+            height: 200,
+            alt: "Second image",
+          }),
+        ]),
+      ]);
+
+      const firstImageSize = doc.firstChild?.child(0).nodeSize ?? 1;
+      const selectedPos =
+        (options?.selectedIndex ?? 0) === 0 ? 1 : 1 + firstImageSize;
+      const state = EditorState.create({
+        doc,
+        selection: NodeSelection.create(doc, selectedPos),
+        plugins: imageExtension.plugins,
+      });
+
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+
+      const view = new EditorView(host, {
+        state,
+        editable: () => options?.editable ?? true,
+        nodeViews: {
+          image: (node) => {
+            const dom = document.createElement("span");
+            dom.className = "component-image";
+            const wrapper = document.createElement("div");
+            wrapper.className = "image";
+            const img = document.createElement("img");
+            img.src = node.attrs.src;
+            const caption = document.createElement("p");
+            caption.className = EditorStyleHelper.imageCaption;
+            caption.setAttribute("contenteditable", "true");
+            caption.tabIndex = -1;
+            caption.textContent = node.attrs.alt ?? "";
+            wrapper.appendChild(img);
+            wrapper.appendChild(caption);
+            dom.appendChild(wrapper);
+            return { dom };
+          },
+        },
+      });
+
+      const keyPlugin = imageExtension.plugins.find(
+        (plugin) => !!plugin.props.handleKeyDown
+      );
+
+      return {
+        view,
+        keyPlugin,
+        selectedPos,
+        EditorStyleHelper,
+        cleanup() {
+          view.destroy();
+          host.remove();
+        },
+      };
+    };
+
+    it("redirects printable typing on a selected row image into its caption without replacing the image or breaking the row", async () => {
+      const { view, keyPlugin, selectedPos, EditorStyleHelper, cleanup } =
+        await createSelectedRowImageView({ alt: "Fig" });
+
+      try {
+        const nodeDom = view.nodeDOM(selectedPos) as HTMLElement;
+        const caption = nodeDom.querySelector<HTMLElement>(
+          `.${EditorStyleHelper.imageCaption}`
+        );
+        expect(caption).not.toBeNull();
+
+        const keyEvent = new KeyboardEvent("keydown", {
+          key: "1",
+          bubbles: true,
+          cancelable: true,
+        });
+
+        const handled = keyPlugin?.props.handleKeyDown?.call(
+          keyPlugin,
+          view,
+          keyEvent
+        );
+
+        expect(handled).toBe(true);
+        expect(keyEvent.defaultPrevented).toBe(true);
+        expect(document.activeElement).toBe(caption);
+        expect(caption?.textContent).toBe("Fig1");
+
+        // Both images remain in the same paragraph row.
+        expect(view.state.doc.childCount).toBe(1);
+        expect(view.state.doc.firstChild?.childCount).toBe(2);
+        expect(view.state.doc.firstChild?.child(0).type.name).toBe("image");
+        expect(view.state.doc.firstChild?.child(1).type.name).toBe("image");
+      } finally {
+        cleanup();
+      }
+    });
+
+    it("does not intercept shortcuts, Backspace, Delete, or navigation keys", async () => {
+      const { view, keyPlugin, selectedPos, EditorStyleHelper, cleanup } =
+        await createSelectedRowImageView();
+
+      try {
+        const nodeDom = view.nodeDOM(selectedPos) as HTMLElement;
+        const caption = nodeDom.querySelector<HTMLElement>(
+          `.${EditorStyleHelper.imageCaption}`
+        );
+
+        for (const init of [
+          { key: "Backspace" },
+          { key: "Delete" },
+          { key: "ArrowRight" },
+          { key: "c", ctrlKey: true },
+          { key: "v", metaKey: true },
+        ]) {
+          const event = new KeyboardEvent("keydown", {
+            ...init,
+            bubbles: true,
+            cancelable: true,
+          });
+          const handled = keyPlugin?.props.handleKeyDown?.call(
+            keyPlugin,
+            view,
+            event
+          );
+          expect(handled).toBe(false);
+          expect(caption?.textContent).toBe("");
+        }
+      } finally {
+        cleanup();
+      }
+    });
+
+    it("redirects handleTextInput fallback into the caption when an image is selected", async () => {
+      const { view, keyPlugin, selectedPos, EditorStyleHelper, cleanup } =
+        await createSelectedRowImageView({ selectedIndex: 1 });
+
+      try {
+        const nodeDom = view.nodeDOM(selectedPos) as HTMLElement;
+        const caption = nodeDom.querySelector<HTMLElement>(
+          `.${EditorStyleHelper.imageCaption}`
+        );
+
+        const handled = keyPlugin?.props.handleTextInput?.call(
+          keyPlugin,
+          view,
+          selectedPos,
+          selectedPos + 1,
+          "!",
+          () => view.state.tr
+        );
+
+        expect(handled).toBe(true);
+        expect(document.activeElement).toBe(caption);
+        expect(caption?.textContent).toBe("Second image!");
+        expect(view.state.doc.firstChild?.childCount).toBe(2);
+      } finally {
+        cleanup();
+      }
+    });
+
+    it("does not focus caption when editor is read-only", async () => {
+      const { view, keyPlugin, selectedPos, EditorStyleHelper, cleanup } =
+        await createSelectedRowImageView({ editable: false });
+
+      try {
+        const nodeDom = view.nodeDOM(selectedPos) as HTMLElement;
+        const caption = nodeDom.querySelector<HTMLElement>(
+          `.${EditorStyleHelper.imageCaption}`
+        );
+
+        const event = new KeyboardEvent("keydown", {
+          key: "a",
+          bubbles: true,
+          cancelable: true,
+        });
+        const handled = keyPlugin?.props.handleKeyDown?.call(
+          keyPlugin,
+          view,
+          event
+        );
+
+        expect(handled).toBe(false);
+        expect(caption?.textContent).toBe("");
+      } finally {
+        cleanup();
+      }
+    });
+  }
+);

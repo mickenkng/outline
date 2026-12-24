@@ -78,6 +78,21 @@ export class EditorStyleHelper {
   /** Toggle button for collapsible code blocks */
   static readonly codeBlockToggle = "code-block-toggle";
 
+  /** Header bar above a code block showing its optional filename/title */
+  static readonly codeBlockHeader = "code-block-header";
+
+  /** Read-only filename/title text inside a code block header */
+  static readonly codeBlockTitle = "code-block-title";
+
+  /** Editable filename/title input inside a code block header */
+  static readonly codeBlockTitleInput = "code-block-title-input";
+
+  /** Edit-mode badge indicating reading-mode collapse configuration */
+  static readonly codeBlockBadge = "code-block-badge";
+
+  /** Modifier class on a code block when its header bar is visible */
+  static readonly codeBlockWithHeader = "with-header";
+
   /** Line number shown in the gutter at the start of each code block line */
   static readonly codeBlockLineNumber = "code-block-line-number";
 

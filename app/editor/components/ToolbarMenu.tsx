@@ -96,6 +96,7 @@ function ToolbarDropdown(props: ToolbarDropdownProps) {
           <MenuTrigger>
             <ToolbarButton
               data-group={item.group}
+              active={props.active}
               aria-label={item.label ? undefined : item.tooltip}
               disabled={item.disabled}
             >

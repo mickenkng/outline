@@ -649,6 +649,11 @@ const noticeStyle = () => css`
       background: var(--notice-code-background);
     }
 
+    .${EditorStyleHelper.codeBlockHeader} {
+      background: var(--notice-code-background);
+      border-color: var(--notice-code-border);
+    }
+
     .${EditorStyleHelper.codeBlock}.collapsed::before {
       background: linear-gradient(
         to bottom,
@@ -2339,7 +2344,80 @@ mark {
     }
 }
 
-.${EditorStyleHelper.codeBlock}.with-line-wrap {
+.${EditorStyleHelper.codeBlock}.${EditorStyleHelper.codeBlockWithHeader} {
+  > pre {
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+    border-top: 0;
+  }
+}
+
+.${EditorStyleHelper.codeBlockHeader} {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  background: ${props.theme.codeBackground};
+  border: 1px solid ${props.theme.codeBorder};
+  border-radius: 4px 4px 0 0;
+  font-family: ${props.theme.fontFamilyMono};
+  font-size: 12px;
+  line-height: 1.4;
+  color: ${props.theme.textSecondary};
+  direction: ltr;
+}
+
+.${EditorStyleHelper.codeBlockTitle} {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  user-select: text;
+}
+
+.${EditorStyleHelper.codeBlockTitleInput} {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 500;
+  line-height: inherit;
+  color: ${props.theme.text};
+
+  &::placeholder {
+    color: ${props.theme.placeholder};
+    font-weight: 400;
+  }
+}
+
+.${EditorStyleHelper.codeBlockBadge} {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid ${props.theme.codeBorder};
+  background: ${props.theme.backgroundSecondary};
+  font-family: ${props.theme.fontFamily};
+  font-size: 11px;
+  font-weight: 500;
+  color: ${props.theme.textTertiary};
+  user-select: none;
+  white-space: nowrap;
+
+  @media print {
+    display: none;
+  }
+}
+
+.${EditorStyleHelper.codeBlock}.with-line-wrap:not(.without-line-wrap) {
   pre {
     white-space: pre-wrap;
     word-break: break-all;
@@ -2394,6 +2472,7 @@ mark {
     left: 1px;
     right: 1px;
     height: 120px;
+    max-height: 60%;
     z-index: 1;
     pointer-events: none;
     border-radius: 0 0 4px 4px;
@@ -2405,10 +2484,32 @@ mark {
     );
   }
 
+  .${EditorStyleHelper.codeBlockToggle} button {
+    opacity: 1;
+  }
+
+  &[data-collapsed="true"] {
+    pre {
+      min-height: 3.4em;
+      max-height: 3.4em;
+    }
+
+    &::before {
+      height: 44px;
+      max-height: 44px;
+    }
+
+    .${EditorStyleHelper.codeBlockToggle} button {
+      bottom: 8px;
+      margin-bottom: 8px;
+    }
+  }
+
   @media print {
     overflow: visible;
 
     pre {
+      min-height: 0;
       max-height: none;
       overflow: visible;
     }

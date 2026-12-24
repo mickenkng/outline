@@ -62,6 +62,7 @@ import type {
 } from "@shared/types";
 import { HeadingPrefixStyle } from "@shared/types";
 import { headingPrefixPluginKey } from "@shared/editor/extensions/HeadingPrefix";
+import { collapseKey as codeBlockCollapsePluginKey } from "@shared/editor/nodes/CodeFence";
 import { ProsemirrorHelper } from "@shared/utils/ProsemirrorHelper";
 import EventEmitter from "@shared/utils/events";
 import { getDataTransferFiles } from "@shared/utils/files";
@@ -366,6 +367,12 @@ export class Editor extends React.PureComponent<
       // manually, see: https://discuss.prosemirror.net/t/re-render-custom-nodeview-when-view-editable-changes/6441
       Array.from(this.nodeRenderers).forEach((view) =>
         view.setProp("isEditable", false)
+      );
+
+      this.view.dispatch(
+        this.view.state.tr
+          .setMeta(codeBlockCollapsePluginKey, { readOnly: true })
+          .setMeta("addToHistory", false)
       );
     }
 
@@ -752,6 +759,13 @@ export class Editor extends React.PureComponent<
     Array.from(this.nodeRenderers).forEach((view) =>
       view.setProp("isEditable", true)
     );
+
+    this.view.dispatch(
+      this.view.state.tr
+        .setMeta(codeBlockCollapsePluginKey, { readOnly: false })
+        .setMeta("addToHistory", false)
+    );
+
     this.forceUpdate();
   }
 

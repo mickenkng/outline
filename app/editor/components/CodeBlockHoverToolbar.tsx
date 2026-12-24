@@ -116,8 +116,9 @@ export const CodeBlockHoverToolbar = observer(function CodeBlockHoverToolbar({
   }
 
   const state = editor.editorState;
+  const codeEl = element.querySelector("code") ?? element;
   const codeBlock = findParentNodeClosestToPos(
-    state.doc.resolve(view.posAtDOM(element, 0)),
+    state.doc.resolve(view.posAtDOM(codeEl, 0)),
     isCode
   );
   if (!codeBlock) {

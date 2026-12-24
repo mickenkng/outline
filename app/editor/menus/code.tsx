@@ -1,4 +1,12 @@
-import { CopyIcon, EditIcon, ExpandedIcon, TextWrapIcon } from "outline-icons";
+import {
+  CollapsedIcon,
+  CollapseIcon,
+  CopyIcon,
+  DocumentIcon,
+  EditIcon,
+  ExpandedIcon,
+  TextWrapIcon,
+} from "outline-icons";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
 import { NodeSelection } from "prosemirror-state";
 import {
@@ -11,6 +19,7 @@ import {
   getLabelForLanguage,
 } from "@shared/editor/lib/code";
 import { isMermaid } from "@shared/editor/lib/isCode";
+import { isCodeBlockWrapped } from "@shared/editor/nodes/CodeFence";
 import { t } from "i18next";
 import type {
   MenuItem,
@@ -64,6 +73,36 @@ export default function codeMenuItems(
 
   const isEditingMermaid = !!(mermaidPluginKey.getState(state) as MermaidState)
     ?.editingId;
+  const isCodeVisible = !isMermaid(node) || isEditingMermaid;
+  const readingCollapse = node.attrs.collapsed as boolean | null;
+
+  const readingCollapseTooltip =
+    readingCollapse === true
+      ? t("Collapsed in reading mode")
+      : readingCollapse === false
+        ? t("Expanded in reading mode")
+        : t("Reading mode collapse");
+
+  const getReadingCollapseMenuItems = (): MenuItem[] => [
+    {
+      name: "setCodeBlockReadingCollapse",
+      label: t("Auto"),
+      active: () => readingCollapse === null,
+      attrs: { pos, collapsed: null },
+    },
+    {
+      name: "setCodeBlockReadingCollapse",
+      label: t("Collapsed in reading mode"),
+      active: () => readingCollapse === true,
+      attrs: { pos, collapsed: true },
+    },
+    {
+      name: "setCodeBlockReadingCollapse",
+      label: t("Expanded in reading mode"),
+      active: () => readingCollapse === false,
+      attrs: { pos, collapsed: false },
+    },
+  ];
 
   return [
     {
@@ -89,11 +128,28 @@ export default function codeMenuItems(
       name: "separator",
     },
     {
+      name: "editCodeBlockTitle",
+      icon: <DocumentIcon />,
+      tooltip: node.attrs.title ? t("Edit title") : t("Add title"),
+      active: () => Boolean(node.attrs.title),
+      attrs: { pos },
+      visible: !readOnly && isCodeVisible,
+    },
+    {
       name: "toggleCodeBlockWrap",
       icon: <TextWrapIcon />,
       tooltip: t("Wrap text"),
-      active: () => node.attrs.wrap,
-      visible: !readOnly && (!isMermaid(node) || isEditingMermaid),
+      active: () => isCodeBlockWrapped(state, pos, node),
+      attrs: { pos },
+      visible: isCodeVisible,
+    },
+    {
+      name: "setCodeBlockReadingCollapse",
+      icon: readingCollapse === true ? <CollapsedIcon /> : <CollapseIcon />,
+      tooltip: readingCollapseTooltip,
+      active: () => typeof readingCollapse === "boolean",
+      children: getReadingCollapseMenuItems(),
+      visible: !readOnly && isCodeVisible,
     },
     {
       name: "separator",

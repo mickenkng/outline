@@ -12,6 +12,7 @@ import { Decoration, DecorationSet } from "prosemirror-view";
 import { getDataTransferFiles } from "../../utils/files";
 import type { Options as InsertFilesOptions } from "../commands/insertFiles";
 import insertFiles from "../commands/insertFiles";
+import { changedDescendants } from "../lib/changedDescendants";
 import { contentWidth } from "../lib/contentWidth";
 import { getEventTargetElement } from "../lib/eventTarget";
 import FileHelper from "../lib/FileHelper";
@@ -764,14 +765,14 @@ export function imageRowPlugin(
       );
 
       if (hasLocalDocChange) {
-        newState.doc.descendants((node, pos) => {
+        changedDescendants(oldState.doc, newState.doc, 0, (node, pos) => {
           if (node.type.name !== "paragraph") {
-            return true;
+            return;
           }
 
           const row = getImageRow(node, pos);
           if (!row) {
-            return false;
+            return;
           }
 
           const rowLayoutClass = row[0].node.attrs.layoutClass ?? null;
@@ -806,8 +807,6 @@ export function imageRowPlugin(
               });
             }
           });
-
-          return false;
         });
       }
 

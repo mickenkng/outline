@@ -1,4 +1,4 @@
-import { EditorState } from "prosemirror-state";
+import { AllSelection, EditorState } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import {
   prosemirrorToYXmlFragment,
@@ -7,6 +7,8 @@ import {
   yUndoPluginKey,
 } from "y-prosemirror";
 import * as Y from "yjs";
+import { toggleMark } from "@shared/editor/commands/toggleMark";
+import { imageRowPlugin } from "@shared/editor/plugins/ImageRowPlugin";
 import type { ProsemirrorData } from "@shared/types";
 import { doc, p, schema } from "@shared/test/editor";
 import {
@@ -441,6 +443,72 @@ describe("CRDT-safe collaborative session discard", () => {
       expect(undoManager?.redoStack.length).toBe(0);
     } finally {
       cleanup();
+    }
+  });
+
+  it("reverts text_color applied over AllSelection while leaving images unmarked and un-enlarged", () => {
+    const imgA = schema.nodes.image.create({
+      src: "/a.png",
+      width: 200,
+      height: 100,
+    });
+    const imgB = schema.nodes.image.create({
+      src: "/b.png",
+      width: 200,
+      height: 100,
+    });
+    const initialDoc = doc([
+      p("Header text"),
+      schema.nodes.paragraph.create(null, [imgA, imgB]),
+      p("Footer text"),
+    ]);
+
+    const ydoc = new Y.Doc();
+    const fragment = ydoc.getXmlFragment("default");
+    prosemirrorToYXmlFragment(initialDoc, fragment);
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const view = new EditorView(host, {
+      state: EditorState.create({
+        schema,
+        plugins: [ySyncPlugin(fragment), yUndoPlugin(), imageRowPlugin()],
+      }),
+    });
+
+    try {
+      view.dispatch(
+        view.state.tr.setSelection(new AllSelection(view.state.doc))
+      );
+      toggleMark(schema.marks.text_color, { color: "red" })(
+        view.state,
+        view.dispatch
+      );
+
+      expect(view.state.doc.child(0).firstChild?.marks[0]?.attrs.color).toBe(
+        "red"
+      );
+      expect(view.state.doc.child(2).firstChild?.marks[0]?.attrs.color).toBe(
+        "red"
+      );
+      expect(view.state.doc.child(1).child(0).marks).toEqual([]);
+      expect(view.state.doc.child(1).child(1).marks).toEqual([]);
+      expect(view.state.doc.child(1).child(0).attrs.width).toBe(200);
+      expect(view.state.doc.child(1).child(1).attrs.width).toBe(200);
+      expect(hasCollaborativeBodyChanges(view)).toBe(true);
+
+      // Discard (Yjs undo) reverts all text color cleanly and leaves images intact.
+      expect(revertCollaborativeSessionBody(view)).toBe(true);
+      expect(view.state.doc.child(0).firstChild?.marks).toEqual([]);
+      expect(view.state.doc.child(2).firstChild?.marks).toEqual([]);
+      expect(view.state.doc.child(1).child(0).marks).toEqual([]);
+      expect(view.state.doc.child(1).child(1).marks).toEqual([]);
+      expect(view.state.doc.child(1).child(0).attrs.width).toBe(200);
+      expect(view.state.doc.child(1).child(1).attrs.width).toBe(200);
+    } finally {
+      view.destroy();
+      host.remove();
+      ydoc.destroy();
     }
   });
 

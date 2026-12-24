@@ -3,6 +3,7 @@ import { runInAction } from "mobx";
 import { Node } from "prosemirror-model";
 import type { Selection } from "prosemirror-state";
 import { AllSelection, TextSelection } from "prosemirror-state";
+import type { EditorView } from "prosemirror-view";
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { useHistory } from "react-router-dom";
 import { toast } from "sonner";
@@ -159,13 +160,119 @@ export function createEditSessionSnapshot(
   };
 }
 
+export type EditableMetadataKey =
+  | "title"
+  | "icon"
+  | "color"
+  | "fullWidth"
+  | "templateId";
+
+export type EditableMetadata = Pick<EditSessionSnapshot, EditableMetadataKey>;
+
+/**
+ * Returns a patch containing only the locally modified metadata fields whose
+ * current values differ from the session entry snapshot, so discarding never
+ * overwrites metadata edited concurrently by another collaborator.
+ *
+ * @param snapshot the snapshot taken when entering edit mode.
+ * @param current the current document metadata.
+ * @param dirtyKeys metadata fields edited locally during this session.
+ * @returns a partial metadata object with the snapshot values to restore.
+ */
+export function getDirtyMetadataRevertPatch(
+  snapshot: EditSessionSnapshot | null,
+  current: EditableMetadata,
+  dirtyKeys: ReadonlySet<EditableMetadataKey>
+): Partial<EditableMetadata> {
+  if (!snapshot || dirtyKeys.size === 0) {
+    return {};
+  }
+
+  const patch: Partial<EditableMetadata> = {};
+
+  if (dirtyKeys.has("title") && snapshot.title !== current.title) {
+    patch.title = snapshot.title;
+  }
+  if (
+    dirtyKeys.has("icon") &&
+    (snapshot.icon ?? null) !== (current.icon ?? null)
+  ) {
+    patch.icon = snapshot.icon;
+  }
+  if (
+    dirtyKeys.has("color") &&
+    (snapshot.color ?? null) !== (current.color ?? null)
+  ) {
+    patch.color = snapshot.color;
+  }
+  if (dirtyKeys.has("fullWidth") && snapshot.fullWidth !== current.fullWidth) {
+    patch.fullWidth = snapshot.fullWidth;
+  }
+  if (
+    dirtyKeys.has("templateId") &&
+    snapshot.templateId !== current.templateId
+  ) {
+    patch.templateId = snapshot.templateId;
+  }
+
+  return patch;
+}
+
+/**
+ * Checks whether the collaborative Yjs undo manager has local body edits from
+ * the current editing session. Returns `null` when the editor is not backed by
+ * Yjs (so callers can fall back to snapshot comparison).
+ *
+ * @param view the live ProseMirror editor view.
+ * @returns true/false for collaborative editors, or null if non-collaborative.
+ */
+export function hasCollaborativeBodyChanges(view: EditorView): boolean | null {
+  const undoManager = yUndoPluginKey.getState(view.state)?.undoManager;
+  if (!undoManager) {
+    return null;
+  }
+  return undoManager.undoStack.length > 0;
+}
+
+/**
+ * Reverts only this client's body edits from the current collaborative session
+ * by draining the Yjs UndoManager stack, preserving any concurrent remote edits
+ * made by other collaborators. Returns `false` if the editor is not backed by
+ * Yjs so callers can fall back to replacing content from a snapshot.
+ *
+ * @param view the live ProseMirror editor view.
+ * @returns true if reverted via Yjs UndoManager, false if non-collaborative.
+ */
+export function revertCollaborativeSessionBody(view: EditorView): boolean {
+  const undoManager = yUndoPluginKey.getState(view.state)?.undoManager;
+  if (!undoManager) {
+    return false;
+  }
+
+  undoManager.stopCapturing();
+
+  while (undoManager.undoStack.length > 0) {
+    const previousLength = undoManager.undoStack.length;
+    undoManager.undo();
+
+    // Guard against a stalled stack item causing an infinite loop.
+    if (undoManager.undoStack.length >= previousLength) {
+      break;
+    }
+  }
+
+  // Clear redo history so discarded edits cannot be restored via Ctrl+Y.
+  undoManager.clear();
+  return true;
+}
+
 /**
  * Determines whether any document content or metadata differs from the
  * snapshot captured at the start of the edit session.
  *
  * @param snapshot the snapshot taken when entering edit mode.
  * @param current the current editor content and document metadata.
- * @return true if there are edits that discarding would revert.
+ * @returns true if there are edits that discarding would revert.
  */
 export function hasEditSessionChanges(
   snapshot: EditSessionSnapshot | null,
@@ -254,6 +361,7 @@ export function useDocumentSave({
   const snapshotCapturedFromEditorRef = useRef(
     !readOnly && !!editorRef.current?.view.state.doc
   );
+  const dirtyMetadataKeysRef = useRef<Set<EditableMetadataKey>>(new Set());
 
   const updateIsDirty = useCallback(() => {
     const doc = editorRef.current?.view.state.doc;
@@ -419,32 +527,58 @@ export function useDocumentSave({
     }, BLUR_SAVE_DELAY);
   }, []);
 
-  const captureEditSessionSnapshot = useCallback(() => {
-    const doc = editorRef.current?.view.state.doc;
-    editSessionSnapshotRef.current = createEditSessionSnapshot(document, doc);
-    snapshotCapturedFromEditorRef.current = !!doc;
-  }, [document, editorRef]);
+  const captureEditSessionSnapshot = useCallback(
+    (options?: { resetDirtyMetadata?: boolean }) => {
+      const doc = editorRef.current?.view.state.doc;
+      editSessionSnapshotRef.current = createEditSessionSnapshot(document, doc);
+      snapshotCapturedFromEditorRef.current = !!doc;
+      if (options?.resetDirtyMetadata !== false) {
+        dirtyMetadataKeysRef.current.clear();
+      }
+    },
+    [document, editorRef]
+  );
 
   const onEditorSynced = useCallback(() => {
     if (!readOnlyRef.current && !snapshotCapturedFromEditorRef.current) {
-      captureEditSessionSnapshot();
+      captureEditSessionSnapshot({ resetDirtyMetadata: false });
     }
   }, [captureEditSessionSnapshot]);
 
   const hasChangesToDiscard = useCallback(() => {
-    const doc = editorRef.current?.view.state.doc;
+    const snapshot = editSessionSnapshotRef.current;
+    if (!snapshot) {
+      return false;
+    }
+
+    const metadataPatch = getDirtyMetadataRevertPatch(
+      snapshot,
+      {
+        title: document.title,
+        icon: document.icon,
+        color: document.color,
+        fullWidth: document.fullWidth,
+        templateId: document.templateId,
+      },
+      dirtyMetadataKeysRef.current
+    );
+    if (Object.keys(metadataPatch).length > 0) {
+      return true;
+    }
+
+    const view = editorRef.current?.view;
+    if (view) {
+      const collaborativeBodyChanges = hasCollaborativeBodyChanges(view);
+      if (collaborativeBodyChanges !== null) {
+        return collaborativeBodyChanges;
+      }
+    }
+
+    const doc = view?.state.doc;
     const currentData = doc
       ? normalizeProsemirrorData(doc.toJSON())
       : document.data;
-
-    return hasEditSessionChanges(editSessionSnapshotRef.current, {
-      data: currentData,
-      title: document.title,
-      icon: document.icon,
-      color: document.color,
-      fullWidth: document.fullWidth,
-      templateId: document.templateId,
-    });
+    return !isEqual(snapshot.data, currentData);
   }, [document, editorRef]);
 
   const onDiscard = useCallback(async () => {
@@ -464,51 +598,92 @@ export function useDocumentSave({
 
       if (snapshot) {
         const editor = editorRef.current;
+        let revertedViaCollaboration = false;
+
         if (editor) {
           const { view, schema } = editor;
-          const currentData = normalizeProsemirrorData(view.state.doc.toJSON());
+          revertedViaCollaboration = revertCollaborativeSessionBody(view);
 
-          if (!isEqual(currentData, snapshot.data)) {
-            const snapshotDoc = Node.fromJSON(schema, snapshot.data);
-            view.dispatch(
-              view.state.tr.replaceWith(
-                0,
-                view.state.doc.content.size,
-                snapshotDoc.content
-              )
+          // Non-collaborative fallback: restore from the entry snapshot.
+          if (!revertedViaCollaboration) {
+            const currentData = normalizeProsemirrorData(
+              view.state.doc.toJSON()
             );
-          }
 
-          // Clear the Yjs undo stack so discarded edits are not brought back via undo/redo.
-          yUndoPluginKey.getState(view.state)?.undoManager?.clear();
+            if (!isEqual(currentData, snapshot.data)) {
+              const snapshotDoc = Node.fromJSON(schema, snapshot.data);
+              view.dispatch(
+                view.state.tr.replaceWith(
+                  0,
+                  view.state.doc.content.size,
+                  snapshotDoc.content
+                )
+              );
+            }
+          }
         }
 
-        setTitle(snapshot.title);
-        titleRef.current = snapshot.title;
+        const metadataPatch = getDirtyMetadataRevertPatch(
+          snapshot,
+          {
+            title: document.title,
+            icon: document.icon,
+            color: document.color,
+            fullWidth: document.fullWidth,
+            templateId: document.templateId,
+          },
+          dirtyMetadataKeysRef.current
+        );
+
+        if ("title" in metadataPatch && metadataPatch.title !== undefined) {
+          setTitle(metadataPatch.title);
+          titleRef.current = metadataPatch.title;
+        }
+
+        const postRevertDoc = editor?.view.state.doc;
+        let needsMetadataSave = false;
 
         runInAction(() => {
-          document.title = snapshot.title;
-          document.icon = snapshot.icon;
-          document.color = snapshot.color;
-          document.fullWidth = snapshot.fullWidth;
-          document.templateId = snapshot.templateId;
-          document.data = cloneDeep(snapshot.data);
-          document.tasks = { ...snapshot.tasks };
+          if ("title" in metadataPatch && metadataPatch.title !== undefined) {
+            document.title = metadataPatch.title;
+          }
+          if ("icon" in metadataPatch) {
+            document.icon = metadataPatch.icon;
+          }
+          if ("color" in metadataPatch) {
+            document.color = metadataPatch.color;
+          }
+          if (
+            "fullWidth" in metadataPatch &&
+            metadataPatch.fullWidth !== undefined
+          ) {
+            document.fullWidth = metadataPatch.fullWidth;
+          }
+          if ("templateId" in metadataPatch) {
+            document.templateId = metadataPatch.templateId;
+          }
+
+          needsMetadataSave =
+            Object.keys(metadataPatch).length > 0 && document.isDirty();
+
+          // In collaborative mode, sync cached data/tasks from the live
+          // post-undo ProseMirror doc so concurrent remote edits stay intact.
+          if (revertedViaCollaboration && postRevertDoc) {
+            document.data = normalizeProsemirrorData(postRevertDoc.toJSON());
+            document.tasks = ProsemirrorHelper.getTasksSummary(postRevertDoc);
+          } else {
+            document.data = cloneDeep(snapshot.data);
+            document.tasks = { ...snapshot.tasks };
+          }
         });
 
-        // Only contact the API if metadata was already autosaved during this
-        // edit session so the server matches the reverted state.
-        if (document.isDirty()) {
-          targetDocument = await document.save(
-            {
-              title: snapshot.title,
-              icon: snapshot.icon,
-              color: snapshot.color,
-              fullWidth: snapshot.fullWidth,
-              templateId: snapshot.templateId,
-            },
-            { autosave: true }
-          );
+        // Only contact the API if locally modified metadata was already
+        // autosaved during this edit session, sending only those keys so
+        // concurrent remote metadata changes are never overwritten.
+        if (needsMetadataSave) {
+          targetDocument = await document.save(metadataPatch, {
+            autosave: true,
+          });
         }
       }
 
@@ -516,6 +691,7 @@ export function useDocumentSave({
       setIsEditorDirty(false);
       editSessionSnapshotRef.current = null;
       snapshotCapturedFromEditorRef.current = false;
+      dirtyMetadataKeysRef.current.clear();
 
       history.push({
         pathname: targetDocument.path,
@@ -563,6 +739,8 @@ export function useDocumentSave({
       isEditorDirtyRef.current = true;
 
       if (template instanceof Template) {
+        dirtyMetadataKeysRef.current.add("templateId");
+        dirtyMetadataKeysRef.current.add("fullWidth");
         document.templateId = template.id;
         document.fullWidth = template.fullWidth;
       }
@@ -572,14 +750,17 @@ export function useDocumentSave({
           template.title,
           auth.user!
         );
+        dirtyMetadataKeysRef.current.add("title");
         setTitle(newTitle);
         titleRef.current = newTitle;
         document.title = newTitle;
       }
       if (template.icon) {
+        dirtyMetadataKeysRef.current.add("icon");
         document.icon = template.icon;
       }
       if (template.color) {
+        dirtyMetadataKeysRef.current.add("color");
         document.color = template.color;
       }
 
@@ -625,6 +806,7 @@ export function useDocumentSave({
 
   const handleChangeTitle = useCallback(
     (value: string) => {
+      dirtyMetadataKeysRef.current.add("title");
       setTitle(value);
       titleRef.current = value;
       document.title = value;
@@ -636,6 +818,8 @@ export function useDocumentSave({
 
   const handleChangeIcon = useCallback(
     (icon: string | null, color: string | null) => {
+      dirtyMetadataKeysRef.current.add("icon");
+      dirtyMetadataKeysRef.current.add("color");
       document.icon = icon;
       document.color = color;
       void onSaveRef.current();
@@ -662,6 +846,7 @@ export function useDocumentSave({
       } else {
         editSessionSnapshotRef.current = null;
         snapshotCapturedFromEditorRef.current = false;
+        dirtyMetadataKeysRef.current.clear();
       }
     }
   }, [document.id, document.title, readOnly, captureEditSessionSnapshot]);
@@ -676,6 +861,7 @@ export function useDocumentSave({
       cancelPendingSaves();
       editSessionSnapshotRef.current = null;
       snapshotCapturedFromEditorRef.current = false;
+      dirtyMetadataKeysRef.current.clear();
     }
     prevReadOnlyRef.current = readOnly;
   }, [readOnly, captureEditSessionSnapshot, cancelPendingSaves, updateIsDirty]);

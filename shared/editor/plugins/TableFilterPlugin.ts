@@ -154,7 +154,7 @@ export function remapTableColumnFilters(
     );
     tr.setNodeAttribute(pos, "filters", filters.length ? filters : null);
   }
-  return tr.setMeta(tableFilterPluginKey, { type: "remap", pos, mapColumn });
+  return setAction(tr, { type: "remap", pos, mapColumn });
 }
 
 /**
@@ -330,9 +330,15 @@ export class TableFilterPlugin extends Plugin<TableFilterPluginState> {
 }
 
 function setAction(tr: Transaction, action: TableFilterAction) {
-  return tr
-    .setMeta(tableFilterPluginKey, action)
-    .setMeta("addToHistory", false);
+  const existing: TableFilterAction | TableFilterAction[] | undefined =
+    tr.getMeta(tableFilterPluginKey);
+  const next = existing
+    ? Array.isArray(existing)
+      ? [...existing, action]
+      : [existing, action]
+    : [action];
+
+  return tr.setMeta(tableFilterPluginKey, next).setMeta("addToHistory", false);
 }
 
 function saveTableFilters(state: EditorState, pos: number) {
@@ -342,9 +348,10 @@ function saveTableFilters(state: EditorState, pos: number) {
   }
 
   const filters = summary.filters.filter(isTableFilterActive);
-  return state.tr
-    .setNodeAttribute(pos, "filters", filters.length ? filters : null)
-    .setMeta(tableFilterPluginKey, { type: "set", pos });
+  return setAction(
+    state.tr.setNodeAttribute(pos, "filters", filters.length ? filters : null),
+    { type: "set", pos }
+  );
 }
 
 function apply(
@@ -353,9 +360,14 @@ function apply(
   oldState: EditorState,
   state: EditorState
 ): TableFilterPluginState {
-  const action: TableFilterAction | undefined =
+  const rawAction: TableFilterAction | TableFilterAction[] | undefined =
     tr.getMeta(tableFilterPluginKey);
-  if (!action && !tr.docChanged && !tr.selectionSet) {
+  const actions: TableFilterAction[] = rawAction
+    ? Array.isArray(rawAction)
+      ? rawAction
+      : [rawAction]
+    : [];
+  if (!actions.length && !tr.docChanged && !tr.selectionSet) {
     return prev;
   }
 
@@ -370,13 +382,14 @@ function apply(
     const mapPos = createPositionMapper(tr, isRemote);
 
     const isStructural = isRemote || !isInlineTransaction(tr, hasTableRole);
+    const hasRemapAction = actions.some((action) => action.type === "remap");
 
     // Undo and remote edits can move columns without a remap, so the columns
     // of the filters of the reader are found again by their header.
     const mapColumns = (pos: number, next: number) => {
       const before = tr.before.nodeAt(pos);
       const after = tr.doc.nodeAt(next);
-      return action?.type === "remap" ||
+      return hasRemapAction ||
         !isStructural ||
         !before ||
         !after ||
@@ -445,7 +458,7 @@ function apply(
     }
   }
 
-  if (action) {
+  for (const action of actions) {
     switch (action.type) {
       case "set": {
         const next = new Map(local);
@@ -668,24 +681,16 @@ function buildTable(node: Node, pos: number, context: BuildContext) {
       return;
     }
     const isHidden = hidden.has(index);
-    const attrs: Record<string, string> = {};
-    if (sort) {
-      attrs["data-row-index"] = String(index);
-    }
     if (isHidden) {
-      attrs.class = EditorStyleHelper.tableRowFiltered;
-    }
-    if (Object.keys(attrs).length) {
       decorations.push(
         Decoration.node(
           rowPos,
           rowPos + row.nodeSize,
-          attrs,
-          isHidden ? { filtered: true } : undefined
+          { class: EditorStyleHelper.tableRowFiltered },
+          { filtered: true }
         )
       );
-    }
-    if (!isHidden) {
+    } else {
       visibleRows++;
     }
   });
@@ -897,11 +902,33 @@ function syncSortedTablesInDOM(view: EditorView): void {
     const sort = !view.editable
       ? (pluginState.localSort.get(pos) ?? null)
       : null;
+    const { headerRows } = getTableRowGroups(node);
+    const tableStart = pos + 1;
+
+    // Resolve each body row's DOM element directly from ProseMirror so we
+    // always know the canonical document order even after DOM reordering.
+    const byIndex = new Map<number, HTMLTableRowElement>();
+    const canonicalBodyRows: HTMLTableRowElement[] = [];
+    node.forEach((_row, offset, index) => {
+      if (index < headerRows) {
+        return;
+      }
+      const rowDom = view.nodeDOM(tableStart + offset);
+      if (
+        rowDom instanceof HTMLTableRowElement &&
+        rowDom.parentElement === tbody
+      ) {
+        byIndex.set(index, rowDom);
+        canonicalBodyRows.push(rowDom);
+      }
+    });
+
     const rows = Array.from(tbody.children).filter(
       (child): child is HTMLTableRowElement => child.tagName === "TR"
     );
-    const { headerRows } = getTableRowGroups(node);
     const bodyRows = rows.slice(headerRows);
+    const hasCanonicalMap = canonicalBodyRows.length === bodyRows.length;
+
     if (bodyRows.length <= 1) {
       delete tbody.dataset.sorted;
       return true;
@@ -909,16 +936,21 @@ function syncSortedTablesInDOM(view: EditorView): void {
 
     if (!sort) {
       if (tbody.dataset.sorted === "true") {
-        // Restore original document order by data-row-index if present.
-        const hasIndex = bodyRows.every(
-          (tr) => tr.dataset.rowIndex !== undefined
-        );
-        if (hasIndex) {
+        if (hasCanonicalMap) {
+          for (const tr of canonicalBodyRows) {
+            tbody.appendChild(tr);
+            delete tr.dataset.sortRowIndex;
+          }
+        } else if (
+          bodyRows.every((tr) => tr.dataset.sortRowIndex !== undefined)
+        ) {
           const ordered = [...bodyRows].sort(
-            (a, b) => Number(a.dataset.rowIndex) - Number(b.dataset.rowIndex)
+            (a, b) =>
+              Number(a.dataset.sortRowIndex) - Number(b.dataset.sortRowIndex)
           );
           for (const tr of ordered) {
             tbody.appendChild(tr);
+            delete tr.dataset.sortRowIndex;
           }
         }
         delete tbody.dataset.sorted;
@@ -926,17 +958,23 @@ function syncSortedTablesInDOM(view: EditorView): void {
       return true;
     }
 
-    const desiredOrder = getSortedTableRows(node, sort);
-    const byIndex = new Map<number, HTMLTableRowElement>();
-    bodyRows.forEach((tr, i) => {
-      const idx =
-        tr.dataset.rowIndex !== undefined
-          ? Number(tr.dataset.rowIndex)
-          : i + headerRows;
-      tr.dataset.rowIndex = String(idx);
-      byIndex.set(idx, tr);
-    });
+    if (!hasCanonicalMap) {
+      byIndex.clear();
+      bodyRows.forEach((tr, i) => {
+        const idx =
+          tr.dataset.sortRowIndex !== undefined
+            ? Number(tr.dataset.sortRowIndex)
+            : i + headerRows;
+        tr.dataset.sortRowIndex = String(idx);
+        byIndex.set(idx, tr);
+      });
+    } else {
+      byIndex.forEach((tr, idx) => {
+        tr.dataset.sortRowIndex = String(idx);
+      });
+    }
 
+    const desiredOrder = getSortedTableRows(node, sort);
     tbody.dataset.sorted = "true";
     for (const rowIndex of desiredOrder) {
       const tr = byIndex.get(rowIndex);

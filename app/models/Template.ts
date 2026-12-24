@@ -72,7 +72,7 @@ export default class Template extends ParanoidModel implements Searchable {
    */
   @Field
   @observable
-  fullWidth: boolean;
+  fullWidth = true;
 
   /**
    * The likely language of the template, in ISO 639-1 format.

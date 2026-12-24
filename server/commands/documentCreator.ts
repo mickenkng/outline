@@ -200,7 +200,7 @@ export default async function documentCreator(
   }
 
   const titleWithReplacements =
-    title ??
+    title ||
     (template ? TextHelper.replaceTemplateVariables(template.title, user) : "");
 
   const contentWithReplacements = content

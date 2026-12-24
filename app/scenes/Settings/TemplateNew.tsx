@@ -21,7 +21,7 @@ function TemplateNewScene() {
     async function createTemplate() {
       try {
         const template = await templates.create(
-          { title: "", collectionId },
+          { title: "", collectionId, fullWidth: true },
           { publish: false }
         );
         history.replace(template.path);

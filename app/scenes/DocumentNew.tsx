@@ -42,15 +42,18 @@ function DocumentNew() {
           collection = await collections.fetch(id);
         }
 
+        const templateId = query.get("templateId") ?? undefined;
+        const queryTitle = query.get("title");
         const document = await documents.create(
           {
             collectionId: collection?.id,
             parentDocumentId,
-            fullWidth:
-              parentDocument?.fullWidth ||
-              user.getPreference(UserPreference.FullWidthDocuments),
-            templateId: query.get("templateId") ?? undefined,
-            title: query.get("title") ?? "",
+            fullWidth: templateId
+              ? undefined
+              : parentDocument?.fullWidth ||
+                user.getPreference(UserPreference.FullWidthDocuments),
+            templateId,
+            title: templateId ? queryTitle || undefined : (queryTitle ?? ""),
             data: ProsemirrorDataHelper.getEmpty(),
           },
           {

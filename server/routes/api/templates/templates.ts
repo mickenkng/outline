@@ -26,7 +26,7 @@ router.post(
   validate(T.TemplatesCreateSchema),
   transaction(),
   async (ctx: Context<T.TemplatesCreateReq>) => {
-    const { id, title, data, icon, color, collectionId, publish } =
+    const { id, title, data, icon, color, fullWidth, collectionId, publish } =
       ctx.input.body;
     const editorVersion =
       semver.valid(ctx.headers["x-editor-version"] as string | undefined) ??
@@ -51,6 +51,7 @@ router.post(
       title: title ?? "",
       icon,
       color,
+      fullWidth: fullWidth ?? true,
       content: data ?? null,
       collectionId: collection?.id,
       publishedAt: publish ? new Date() : null,

@@ -113,6 +113,7 @@ const TemplateSetting = observer(function Template_({ template }: Props) {
     <ActionContextProvider value={{ activeModels: [template] }}>
       <Scene
         title={template.title}
+        wide={template.fullWidth}
         left={<Breadcrumb actions={breadcrumbActions} />}
         actions={
           <>
@@ -122,7 +123,7 @@ const TemplateSetting = observer(function Template_({ template }: Props) {
               </Button>
             </Action>
             <Action>
-              <TemplateMenu template={template} neutral />
+              <TemplateMenu template={template} neutral showDisplayOptions />
             </Action>
           </>
         }

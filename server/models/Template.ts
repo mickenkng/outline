@@ -116,7 +116,7 @@ class Template extends ParanoidModel<
   @Column(DataType.STRING)
   title: string;
 
-  @Default(false)
+  @Default(true)
   @Column(DataType.BOOLEAN)
   fullWidth: boolean;
 

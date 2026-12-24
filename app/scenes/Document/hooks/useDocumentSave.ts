@@ -343,6 +343,37 @@ export function shouldSkipDocumentSave({
 }
 
 /**
+ * Determines the replacement title when applying a template or restoring a
+ * revision. Applying a template replaces the document title with the
+ * template's title (when non-empty) even if the document was already named
+ * manually; restoring a revision only populates an empty title.
+ *
+ * @param options - the source title, whether the source is a template, the current title, and the active user.
+ * @returns the new title to apply, or null if the current title should be kept.
+ */
+export function resolveAppliedTemplateTitle({
+  sourceTitle,
+  isTemplate,
+  currentTitle,
+  user,
+}: {
+  sourceTitle: string;
+  isTemplate: boolean;
+  currentTitle: string;
+  user: Parameters<typeof TextHelper.replaceTemplateVariables>[1];
+}): string | null {
+  const shouldUpdate = isTemplate
+    ? sourceTitle.trim().length > 0
+    : !currentTitle;
+
+  if (!shouldUpdate) {
+    return null;
+  }
+
+  return TextHelper.replaceTemplateVariables(sourceTitle, user);
+}
+
+/**
  * Hook that encapsulates save, autosave, discard, dirty-tracking, and template
  * insertion logic for the document editor scene.
  *
@@ -765,18 +796,21 @@ export function useDocumentSave({
       setIsEditorDirty(true);
       isEditorDirtyRef.current = true;
 
-      if (template instanceof Template) {
+      const isTemplate = template instanceof Template;
+      if (isTemplate) {
         dirtyMetadataKeysRef.current.add("templateId");
         dirtyMetadataKeysRef.current.add("fullWidth");
         document.templateId = template.id;
         document.fullWidth = template.fullWidth;
       }
 
-      if (!titleRef.current) {
-        const newTitle = TextHelper.replaceTemplateVariables(
-          template.title,
-          auth.user!
-        );
+      const newTitle = resolveAppliedTemplateTitle({
+        sourceTitle: template.title,
+        isTemplate,
+        currentTitle: titleRef.current,
+        user: auth.user!,
+      });
+      if (newTitle !== null) {
         dirtyMetadataKeysRef.current.add("title");
         setTitle(newTitle);
         titleRef.current = newTitle;

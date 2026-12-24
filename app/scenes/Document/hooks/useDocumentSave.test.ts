@@ -18,6 +18,7 @@ import {
   hasCollaborativeBodyChanges,
   hasEditSessionChanges,
   resetCollaborativeSessionUndo,
+  resolveAppliedTemplateTitle,
   revertCollaborativeSessionBody,
   shouldAutoDeleteDraftOnUnmount,
   shouldSkipDocumentSave,
@@ -798,5 +799,54 @@ describe("CRDT-safe collaborative session discard", () => {
     } finally {
       cleanup();
     }
+  });
+});
+
+describe("resolveAppliedTemplateTitle", () => {
+  const mockUser = {
+    name: "Alice",
+    language: "en_US",
+  } as Parameters<typeof resolveAppliedTemplateTitle>[0]["user"];
+
+  it("replaces an existing manually entered document title when applying a template", () => {
+    expect(
+      resolveAppliedTemplateTitle({
+        sourceTitle: "Runbook by {author}",
+        isTemplate: true,
+        currentTitle: "Manually named doc",
+        user: mockUser,
+      })
+    ).toBe("Runbook by Alice");
+  });
+
+  it("keeps the existing title when applying a template with an empty title", () => {
+    expect(
+      resolveAppliedTemplateTitle({
+        sourceTitle: "   ",
+        isTemplate: true,
+        currentTitle: "Manually named doc",
+        user: mockUser,
+      })
+    ).toBeNull();
+  });
+
+  it("only populates empty titles when restoring a revision", () => {
+    expect(
+      resolveAppliedTemplateTitle({
+        sourceTitle: "Older revision title",
+        isTemplate: false,
+        currentTitle: "Current title",
+        user: mockUser,
+      })
+    ).toBeNull();
+
+    expect(
+      resolveAppliedTemplateTitle({
+        sourceTitle: "Older revision title",
+        isTemplate: false,
+        currentTitle: "",
+        user: mockUser,
+      })
+    ).toBe("Older revision title");
   });
 });

@@ -46,6 +46,7 @@ export const TemplatesCreateSchema = BaseSchema.extend({
       .string()
       .regex(ValidateColor.regex, { message: ValidateColor.message })
       .nullish(),
+    fullWidth: z.boolean().optional(),
 
     /** Whether the template is available to other members, defaults to true */
     publish: z.boolean().default(true),

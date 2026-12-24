@@ -176,6 +176,7 @@ describe("#templates.create", () => {
     const body = await res.json();
     expect(res.status).toEqual(200);
     expect(body.data.publishedAt).toBeTruthy();
+    expect(body.data.fullWidth).toBe(true);
   });
 
   it("should not publish a template without content", async () => {

@@ -1365,6 +1365,7 @@ router.post(
       createdById: user.id,
       icon: original.icon,
       color: original.color,
+      fullWidth: true,
       title: original.title,
       content: original.content,
     });

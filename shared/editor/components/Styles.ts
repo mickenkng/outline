@@ -2248,9 +2248,18 @@ mark {
 }
 
 .${EditorStyleHelper.codeBlock} {
+  // Establish a block formatting context so the wrapper (which anchors the
+  // line-number gutter and collapse overlay) stays aligned with <pre> beside
+  // floated Wrap text images instead of extending behind them.
+  display: flow-root;
   position: relative;
+  margin: 0.5em 0;
   font-size: 90%;
   border-radius: ${EditorStyleHelper.blockRadius};
+
+  > pre {
+    margin: 0;
+  }
 
   &:hover .${EditorStyleHelper.codeBlockToggle} button,
   &:focus-within .${EditorStyleHelper.codeBlockToggle} button {

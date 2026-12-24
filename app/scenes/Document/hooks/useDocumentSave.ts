@@ -16,6 +16,7 @@ import type Document from "~/models/Document";
 import Template from "~/models/Template";
 import type Revision from "~/models/Revision";
 import type { Editor as TEditor } from "~/editor";
+import { installCollaborativeDeleteFilter } from "~/editor/extensions/MultiplayerUndo";
 import useEventListener from "~/hooks/useEventListener";
 import { useLocationSidebarContext } from "~/hooks/useLocationSidebarContext";
 import useStores from "~/hooks/useStores";
@@ -235,12 +236,35 @@ export function hasCollaborativeBodyChanges(view: EditorView): boolean | null {
 }
 
 /**
+ * Clears the collaborative Yjs undo/redo stacks at edit-session boundaries so
+ * discarding in a later editing session can never roll back edits that were
+ * already saved in an earlier session.
+ *
+ * @param view - the live ProseMirror editor view, if available.
+ */
+export function resetCollaborativeSessionUndo(
+  view: EditorView | undefined
+): void {
+  if (!view) {
+    return;
+  }
+
+  const undoManager = yUndoPluginKey.getState(view.state)?.undoManager;
+  if (!undoManager) {
+    return;
+  }
+
+  undoManager.stopCapturing();
+  undoManager.clear();
+}
+
+/**
  * Reverts only this client's body edits from the current collaborative session
  * by draining the Yjs UndoManager stack, preserving any concurrent remote edits
  * made by other collaborators. Returns `false` if the editor is not backed by
  * Yjs so callers can fall back to replacing content from a snapshot.
  *
- * @param view the live ProseMirror editor view.
+ * @param view - the live ProseMirror editor view.
  * @returns true if reverted via Yjs UndoManager, false if non-collaborative.
  */
 export function revertCollaborativeSessionBody(view: EditorView): boolean {
@@ -249,6 +273,7 @@ export function revertCollaborativeSessionBody(view: EditorView): boolean {
     return false;
   }
 
+  installCollaborativeDeleteFilter(undoManager);
   undoManager.stopCapturing();
 
   while (undoManager.undoStack.length > 0) {
@@ -439,6 +464,7 @@ export function useDocumentSave({
         setIsEditorDirty(false);
 
         if (options.done) {
+          resetCollaborativeSessionUndo(editorRef.current?.view);
           history.push({
             pathname: document.path,
             state: { sidebarContext },
@@ -463,6 +489,7 @@ export function useDocumentSave({
         setIsEditorDirty(false);
 
         if (options.done) {
+          resetCollaborativeSessionUndo(editorRef.current?.view);
           history.push({
             pathname: savedDocument.path,
             state: { sidebarContext },
@@ -842,29 +869,45 @@ export function useDocumentSave({
       titleRef.current = document.title;
 
       if (!readOnly) {
+        resetCollaborativeSessionUndo(editorRef.current?.view);
         captureEditSessionSnapshot();
       } else {
+        resetCollaborativeSessionUndo(editorRef.current?.view);
         editSessionSnapshotRef.current = null;
         snapshotCapturedFromEditorRef.current = false;
         dirtyMetadataKeysRef.current.clear();
       }
     }
-  }, [document.id, document.title, readOnly, captureEditSessionSnapshot]);
+  }, [
+    document.id,
+    document.title,
+    readOnly,
+    captureEditSessionSnapshot,
+    editorRef,
+  ]);
 
   // Capture a snapshot when entering edit mode and cancel pending saves on exit
   const prevReadOnlyRef = useRef(readOnly);
   useEffect(() => {
     if (prevReadOnlyRef.current && !readOnly) {
+      resetCollaborativeSessionUndo(editorRef.current?.view);
       captureEditSessionSnapshot();
       updateIsDirty();
     } else if (!prevReadOnlyRef.current && readOnly) {
       cancelPendingSaves();
+      resetCollaborativeSessionUndo(editorRef.current?.view);
       editSessionSnapshotRef.current = null;
       snapshotCapturedFromEditorRef.current = false;
       dirtyMetadataKeysRef.current.clear();
     }
     prevReadOnlyRef.current = readOnly;
-  }, [readOnly, captureEditSessionSnapshot, cancelPendingSaves, updateIsDirty]);
+  }, [
+    readOnly,
+    captureEditSessionSnapshot,
+    cancelPendingSaves,
+    updateIsDirty,
+    editorRef,
+  ]);
 
   // The title is not synced through collaboration, so send a pending title
   // autosave with a request that outlives the page.

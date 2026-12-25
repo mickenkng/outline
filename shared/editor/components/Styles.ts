@@ -2369,14 +2369,14 @@ mark {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 12px;
+  padding: 7px 12px;
   background: ${props.theme.codeBackground};
   border: 1px solid ${props.theme.codeBorder};
   border-radius: 4px 4px 0 0;
   font-family: ${props.theme.fontFamilyMono};
-  font-size: 12px;
+  font-size: 1.08em;
   line-height: 1.4;
-  color: ${props.theme.textSecondary};
+  color: ${props.theme.text};
   direction: ltr;
 }
 
@@ -2384,7 +2384,7 @@ mark {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 500;
+  font-weight: 600;
   user-select: text;
 }
 
@@ -2398,7 +2398,7 @@ mark {
   background: transparent;
   font-family: inherit;
   font-size: inherit;
-  font-weight: 500;
+  font-weight: 600;
   line-height: inherit;
   color: ${props.theme.text};
 

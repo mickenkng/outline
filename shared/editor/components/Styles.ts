@@ -1120,6 +1120,16 @@ iframe.embed {
   border-radius: ${EditorStyleHelper.mediaRadius};
 }
 
+.image:not(.image-icon):not(.image-no-shadow) .${EditorStyleHelper.imageWrapper},
+.image:not(.image-icon):not(.image-no-shadow) > img,
+.image:not(.image-icon):not(.image-no-shadow) > a > img {
+  box-shadow: ${
+    props.theme.isDark
+      ? "0 0 0 1px rgba(255, 255, 255, 0.1), 0 2px 10px rgba(0, 0, 0, 0.45)"
+      : "0 0 0 1px rgba(0, 0, 0, 0.08), 0 2px 8px rgba(0, 0, 0, 0.08)"
+  };
+}
+
 .image .${EditorStyleHelper.imageWrapper}.ProseMirror-selectednode,
 .image .${EditorStyleHelper.imageWrapper}.ProseMirror-selectednode img {
   border-radius: ${EditorStyleHelper.mediaSelectedRadius};

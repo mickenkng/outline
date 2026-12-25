@@ -44,6 +44,8 @@ const imageSizeRegex = /\s=(\d+)?x(\d+)?$/;
 const imageLayoutTokenRegex =
   /(?:^|\s)(right-50|left-50|full-width|block-left|block-right)(?=\s|$)/;
 
+const imageNoShadowTokenRegex = /(?:^|\s)no-shadow(?=\s|$)/;
+
 const domLayoutClassRegex =
   /\bimage-(right-50|left-50|full-width|block-left|block-right)\b/;
 
@@ -58,6 +60,7 @@ type TitleAttributes = {
   width?: number;
   height?: number;
   source?: string;
+  shadow?: boolean;
 };
 
 const parseTitleAttribute = (tokenTitle: string): TitleAttributes => {
@@ -67,6 +70,7 @@ const parseTitleAttribute = (tokenTitle: string): TitleAttributes => {
     width: undefined,
     height: undefined,
     source: undefined,
+    shadow: true,
   };
   if (!tokenTitle) {
     return attributes;
@@ -92,6 +96,12 @@ const parseTitleAttribute = (tokenTitle: string): TitleAttributes => {
   if (layoutMatch) {
     attributes.layoutClass = layoutMatch[1];
     tokenTitle = tokenTitle.replace(layoutMatch[0], " ").trim();
+  }
+
+  const noShadowMatch = tokenTitle.match(imageNoShadowTokenRegex);
+  if (noShadowMatch) {
+    attributes.shadow = false;
+    tokenTitle = tokenTitle.replace(noShadowMatch[0], " ").trim();
   }
 
   attributes.title = tokenTitle || undefined;
@@ -245,6 +255,10 @@ export default class Image extends SimpleImage {
           default: null,
           validate: "string|null",
         },
+        shadow: {
+          default: true,
+          validate: "boolean",
+        },
         marks: {
           default: undefined,
         },
@@ -291,6 +305,7 @@ export default class Image extends SimpleImage {
               width: width ? parseInt(width, 10) : undefined,
               height: height ? parseInt(height, 10) : undefined,
               layoutClass,
+              shadow: !dom.classList.contains("image-no-shadow"),
               marks: href ? [{ type: "link", attrs: { href } }] : undefined,
             };
           },
@@ -347,10 +362,11 @@ export default class Image extends SimpleImage {
         const className = imageClassName({
           layoutClass: node.attrs.layoutClass,
           width: node.attrs.width,
+          shadow: node.attrs.shadow,
         });
 
-        // `marks` is held separately below and is not a valid DOM attribute.
-        const { marks, ...attrs } = node.attrs;
+        // `marks` and `shadow` are not valid raw <img> HTML attributes.
+        const { marks, shadow: _shadow, ...attrs } = node.attrs;
         const img = [
           "img",
           {
@@ -766,6 +782,9 @@ export default class Image extends SimpleImage {
     } else if (node.attrs.title) {
       titleParts.push(node.attrs.title);
     }
+    if (node.attrs.shadow === false) {
+      titleParts.push("no-shadow");
+    }
 
     let size = "";
     if (node.attrs.width || node.attrs.height) {
@@ -837,6 +856,25 @@ export default class Image extends SimpleImage {
 
         void downloadImageNode(node);
 
+        return true;
+      },
+      toggleImageShadow: (): Command => (state, dispatch) => {
+        if (!(state.selection instanceof NodeSelection)) {
+          return false;
+        }
+        const { node, from } = state.selection;
+        if (node.type.name !== "image") {
+          return false;
+        }
+
+        const attrs = {
+          ...node.attrs,
+          shadow: node.attrs.shadow === false,
+        };
+        if (dispatch) {
+          const tr = state.tr.setNodeMarkup(from, undefined, attrs);
+          dispatch(tr.setSelection(NodeSelection.create(tr.doc, from)));
+        }
         return true;
       },
       setImageBreakText: (): Command => (state, dispatch) => {

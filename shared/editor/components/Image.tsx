@@ -44,6 +44,8 @@ type ImageClassNameOptions = {
   width?: number | null;
   /** Whether the image failed to load. */
   error?: boolean;
+  /** Whether a subtle shadow is rendered around the image. Defaults to true. */
+  shadow?: boolean;
 };
 
 /**
@@ -67,11 +69,11 @@ export function isInlineImageIcon({
 }
 
 /**
- * Builds the className for an image node's container, including the layout and
- * inline-icon modifiers. Shared by the live NodeView and the static HTML
- * serializer so that exported documents render small images inline too.
+ * Builds the className for an image node's container, including the layout,
+ * inline-icon, and shadow modifiers. Shared by the live NodeView and the static
+ * HTML serializer so that exported documents render identically.
  *
- * @param options The image's layout, width, and error state.
+ * @param options The image's layout, width, error, and shadow state.
  * @returns The space-separated className string.
  */
 export function imageClassName(options: ImageClassNameOptions): string {
@@ -79,6 +81,7 @@ export function imageClassName(options: ImageClassNameOptions): string {
     "image",
     options.layoutClass ? `image-${options.layoutClass}` : "",
     isInlineImageIcon(options) ? "image-icon" : "",
+    options.shadow === false ? "image-no-shadow" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -170,7 +173,12 @@ const Image = (props: Props) => {
   const isResizable = !!props.onChangeSize && !error && !isInlineIcon;
   const isDownloadable = !!props.onDownload && !error;
 
-  const className = imageClassName({ layoutClass, width, error });
+  const className = imageClassName({
+    layoutClass,
+    width,
+    error,
+    shadow: node.attrs.shadow,
+  });
 
   const sanitizedSrc = sanitizeImageSrc(src);
   const displaySrc = sanitizeImageSrc(getDisplayUrl(props.view.state, src));

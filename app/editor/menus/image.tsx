@@ -20,6 +20,7 @@ import { ImageSource } from "@shared/editor/lib/FileHelper";
 import { ArrowLeftIcon, ArrowRightIcon } from "~/components/Icons/ArrowIcon";
 import {
   ImageBreakTextIcon,
+  ImageShadowIcon,
   ImageWrapTextIcon,
 } from "~/components/Icons/ImageLayoutIcons";
 import Desktop from "~/utils/Desktop";
@@ -174,6 +175,16 @@ export default function imageMenuItems(
     {
       name: "separator",
       visible: !isInlineIcon,
+    },
+    {
+      name: "toggleImageShadow",
+      tooltip: t("Shadow"),
+      icon: <ImageShadowIcon />,
+      active: (s) =>
+        s.selection instanceof NodeSelection &&
+        s.selection.node.type === schema.nodes.image &&
+        s.selection.node.attrs.shadow !== false,
+      visible: showLayoutControls,
     },
     {
       name: "dimensions",

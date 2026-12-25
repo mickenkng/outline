@@ -151,6 +151,113 @@ describe("Image node layoutClass round-trip", () => {
   });
 });
 
+describe("Image node shadow attribute", () => {
+  it("enables shadow by default and does not add a no-shadow token to markdown", () => {
+    const parsed = parser.parse(`![pic](https://example.com/a.png)`);
+    const node = findImageNode(parsed);
+    expect(node.attrs.shadow).toBe(true);
+
+    const markdown = serializer.serialize(parsed);
+    expect(markdown).not.toContain("no-shadow");
+  });
+
+  it("round-trips shadow=false through markdown alongside layout and dimensions", () => {
+    const parsed = parser.parse(
+      `![pic](https://example.com/a.png "block-left no-shadow =300x200")`
+    );
+    const node = findImageNode(parsed);
+    expect(node.attrs.shadow).toBe(false);
+    expect(node.attrs.layoutClass).toBe("block-left");
+    expect(node.attrs.width).toBe(300);
+    expect(node.attrs.height).toBe(200);
+
+    const markdown = serializer.serialize(parsed);
+    expect(markdown).toContain("no-shadow");
+
+    const reparsed = findImageNode(parser.parse(markdown));
+    expect(reparsed.attrs.shadow).toBe(false);
+    expect(reparsed.attrs.layoutClass).toBe("block-left");
+    expect(reparsed.attrs.width).toBe(300);
+    expect(reparsed.attrs.height).toBe(200);
+  });
+
+  it("toggles shadow via toggleImageShadow while preserving NodeSelection", async () => {
+    const { EditorState, NodeSelection } = await import("prosemirror-state");
+    const { schema } = await import("../../test/editor");
+    const { default: Image } = await import("./Image");
+
+    const imageExtension = new Image();
+    const doc = schema.nodes.doc.create(null, [
+      schema.nodes.paragraph.create(null, [
+        schema.nodes.image.create({
+          src: "https://example.com/a.png",
+          width: 300,
+          height: 200,
+        }),
+      ]),
+    ]);
+
+    let state = EditorState.create({
+      doc,
+      selection: NodeSelection.create(doc, 1),
+    });
+
+    const toggle = imageExtension.commands({
+      type: schema.nodes.image,
+    }).toggleImageShadow;
+
+    expect(state.doc.nodeAt(1)?.attrs.shadow).toBe(true);
+
+    const offHandled = toggle()(state, (tr) => {
+      state = state.apply(tr);
+    });
+    expect(offHandled).toBe(true);
+    expect(state.doc.nodeAt(1)?.attrs.shadow).toBe(false);
+    expect(state.selection instanceof NodeSelection).toBe(true);
+    expect(state.selection.from).toBe(1);
+
+    const onHandled = toggle()(state, (tr) => {
+      state = state.apply(tr);
+    });
+    expect(onHandled).toBe(true);
+    expect(state.doc.nodeAt(1)?.attrs.shadow).toBe(true);
+    expect(state.selection instanceof NodeSelection).toBe(true);
+  });
+});
+
+describe.runIf(typeof document !== "undefined")(
+  "Image node shadow DOM round-trip",
+  () => {
+    it("round-trips image-no-shadow through DOMSerializer and DOMParser", async () => {
+      const { DOMParser, DOMSerializer } = await import("prosemirror-model");
+      const { schema } = await import("../../test/editor");
+
+      const doc = schema.nodes.doc.create(null, [
+        schema.nodes.paragraph.create(null, [
+          schema.nodes.image.create({
+            src: "https://example.com/a.png",
+            width: 300,
+            height: 200,
+            shadow: false,
+          }),
+        ]),
+      ]);
+
+      const fragment = DOMSerializer.fromSchema(schema).serializeFragment(
+        doc.content
+      );
+      const container = document.createElement("div");
+      container.appendChild(fragment);
+
+      const imageDiv = container.querySelector(".image");
+      expect(imageDiv?.classList.contains("image-no-shadow")).toBe(true);
+
+      const reparsed = DOMParser.fromSchema(schema).parse(container);
+      expect(reparsed.firstChild?.firstChild?.attrs.shadow).toBe(false);
+    });
+  }
+);
+
 describe.runIf(typeof document !== "undefined")(
   "Image node dragstart preview sizing",
   () => {

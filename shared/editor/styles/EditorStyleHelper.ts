@@ -205,6 +205,9 @@ export class EditorStyleHelper {
   /** Class added to body when dragging table rows/columns */
   static readonly tableDragging = "table-dragging";
 
+  /** Class added to body when dragging a table horizontal scrollbar */
+  static readonly tableScrollbarDragging = "table-scrollbar-dragging";
+
   /** Drag indicator on left side of cell */
   static readonly tableDragIndicatorLeft = "table-drag-indicator-left";
 

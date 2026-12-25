@@ -3356,8 +3356,7 @@ th:has(> .${EditorStyleHelper.tableFilterButton}.active) {
 .${EditorStyleHelper.tableScrollable} {
   position: relative;
   margin: ${props.readOnly ? "-.5em" : `-${TABLE_CONTROLS_HEIGHT}px`} ${-EditorStyleHelper.padding}px -0.5em;
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
+  scrollbar-width: auto;
   overflow-y: hidden;
   overflow-x: auto;
   overflow-anchor: none;
@@ -3375,7 +3374,8 @@ th:has(> .${EditorStyleHelper.tableFilterButton}.active) {
   pointer-events: none;
 
   /* keeps the scrollbar visible and draggable after the pointer comes from the table */
-  &:hover {
+  &:hover,
+  &[data-scrolling="true"] {
     pointer-events: auto;
   }
 
@@ -3389,32 +3389,6 @@ th:has(> .${EditorStyleHelper.tableFilterButton}.active) {
   }
   `
   }
-
-  &:hover {
-    scrollbar-color: ${props.theme.scrollbarThumb} ${
-      props.theme.scrollbarBackground
-    };
-  }
-
-  & ::-webkit-scrollbar {
-    height: 14px;
-    background-color: transparent;
-  }
-
-  &:hover ::-webkit-scrollbar {
-    background-color: ${props.theme.scrollbarBackground};
-  }
-
-  & ::-webkit-scrollbar-thumb {
-    background-color: transparent;
-    border: 3px solid transparent;
-    border-radius: 7px;
-  }
-
-  &:hover ::-webkit-scrollbar-thumb {
-    background-color: ${props.theme.scrollbarThumb};
-    border-color: ${props.theme.scrollbarBackground};
-  }
 }
 
 .${EditorStyleHelper.tableShadowLeft}::before,
@@ -3422,7 +3396,7 @@ th:has(> .${EditorStyleHelper.tableFilterButton}.active) {
   content: "";
   position: absolute;
   top: 0;
-  bottom: 0;
+  bottom: var(--table-scrollbar-height, 0px);
   left: -1em;
   width: 32px;
   z-index: 20;

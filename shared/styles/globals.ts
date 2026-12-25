@@ -167,6 +167,13 @@ export default createGlobalStyle<Props>`
     cursor: var(--resize-drag-cursor) !important;
   }
 
+  /* Prevent accidental text selection while dragging a table horizontal scrollbar */
+  &.${EditorStyleHelper.tableScrollbarDragging},
+  &.${EditorStyleHelper.tableScrollbarDragging} * {
+    user-select: none !important;
+    -webkit-user-select: none !important;
+  }
+
   /* prosemirror-dropcursor renders adjacent to the editor (in view.dom.offsetParent), outside
      the styled EditorContainer scope, so this rule has to live globally. */
   .${EditorStyleHelper.dropCursor} {

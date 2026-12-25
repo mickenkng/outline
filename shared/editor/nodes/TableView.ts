@@ -24,15 +24,20 @@ export class TableView extends ProsemirrorTableView {
     this.scrollable.classList.add(EditorStyleHelper.tableScrollable);
 
     if (isBrowser) {
+      this.scrollable.addEventListener("scroll", this.handleScroll, {
+        passive: true,
+      });
       this.scrollable.addEventListener(
-        "scroll",
-        () => {
-          this.updateClassList(this.node);
-        },
-        {
-          passive: true,
-        }
+        "mousedown",
+        this.handleScrollableMouseDown
       );
+      if (typeof ResizeObserver !== "undefined") {
+        this.scrollableResizeObserver = new ResizeObserver(() => {
+          this.updateClassList(this.node);
+        });
+        this.scrollableResizeObserver.observe(this.scrollable);
+        this.scrollableResizeObserver.observe(this.table);
+      }
     }
 
     this.updateClassList(node);
@@ -51,6 +56,18 @@ export class TableView extends ProsemirrorTableView {
   }
 
   public destroy() {
+    this.endScrollbarDrag();
+
+    if (this.scrollable) {
+      this.scrollable.removeEventListener("scroll", this.handleScroll);
+      this.scrollable.removeEventListener(
+        "mousedown",
+        this.handleScrollableMouseDown
+      );
+    }
+
+    this.scrollableResizeObserver?.disconnect();
+    this.scrollableResizeObserver = null;
     this.cleanupStickyHeader();
   }
 
@@ -59,11 +76,39 @@ export class TableView extends ProsemirrorTableView {
     return super.update(node);
   }
 
+  public stopEvent(event: Event): boolean {
+    if (this.isScrollingScrollbar) {
+      return (
+        event.type === "mousedown" ||
+        event.type === "mousemove" ||
+        event.type === "mouseup"
+      );
+    }
+
+    if (
+      event instanceof MouseEvent &&
+      event.type === "mousedown" &&
+      this.isScrollbarEvent(event)
+    ) {
+      return true;
+    }
+
+    return false;
+  }
+
   public override ignoreMutation(record: MutationRecord): boolean {
     if (
       record.type === "attributes" &&
       record.target === this.dom &&
       (record.attributeName === "class" || record.attributeName === "style")
+    ) {
+      return true;
+    }
+
+    if (
+      record.type === "attributes" &&
+      record.target === this.scrollable &&
+      record.attributeName === "data-scrolling"
     ) {
       return true;
     }
@@ -84,6 +129,60 @@ export class TableView extends ProsemirrorTableView {
       (record.target === this.table || this.colgroup.contains(record.target))
     );
   }
+
+  private handleScroll = () => {
+    this.updateClassList(this.node);
+  };
+
+  private isScrollbarEvent(event: MouseEvent): boolean {
+    if (!this.scrollable || event.target !== this.scrollable) {
+      return false;
+    }
+
+    const scrollbarHeight =
+      this.scrollable.offsetHeight - this.scrollable.clientHeight;
+    if (scrollbarHeight <= 0) {
+      return false;
+    }
+
+    const rect = this.scrollable.getBoundingClientRect();
+    return event.clientY >= rect.top + this.scrollable.clientHeight;
+  }
+
+  private handleScrollableMouseDown = (event: MouseEvent) => {
+    if (!this.isScrollbarEvent(event)) {
+      return;
+    }
+
+    // Let the browser handle native scrollbar dragging, but prevent ProseMirror
+    // and surrounding text from starting a selection drag (notably in Firefox).
+    event.stopPropagation();
+
+    this.isScrollingScrollbar = true;
+    this.scrollable?.setAttribute("data-scrolling", "true");
+    document.body.classList.add(EditorStyleHelper.tableScrollbarDragging);
+
+    window.addEventListener("mouseup", this.endScrollbarDrag, {
+      capture: true,
+    });
+    window.addEventListener("blur", this.endScrollbarDrag);
+  };
+
+  private endScrollbarDrag = () => {
+    if (!this.isScrollingScrollbar) {
+      return;
+    }
+
+    this.isScrollingScrollbar = false;
+    this.scrollable?.removeAttribute("data-scrolling");
+    if (isBrowser) {
+      document.body.classList.remove(EditorStyleHelper.tableScrollbarDragging);
+      window.removeEventListener("mouseup", this.endScrollbarDrag, {
+        capture: true,
+      });
+      window.removeEventListener("blur", this.endScrollbarDrag);
+    }
+  };
 
   private updateClassList(node: Node) {
     if (!isBrowser) {
@@ -108,21 +207,49 @@ export class TableView extends ProsemirrorTableView {
         this.scrollable.scrollWidth - 1
     );
 
-    this.dom.classList.toggle(EditorStyleHelper.tableShadowLeft, shadowLeft);
-    this.dom.classList.toggle(EditorStyleHelper.tableShadowRight, shadowRight);
+    if (shadowLeft !== this.lastShadowLeft) {
+      this.lastShadowLeft = shadowLeft;
+      this.dom.classList.toggle(EditorStyleHelper.tableShadowLeft, shadowLeft);
+    }
+
+    if (shadowRight !== this.lastShadowRight) {
+      this.lastShadowRight = shadowRight;
+      this.dom.classList.toggle(
+        EditorStyleHelper.tableShadowRight,
+        shadowRight
+      );
+    }
 
     if (this.scrollable) {
-      this.dom.style.setProperty(
-        "--table-height",
-        `${this.scrollable?.clientHeight}px`
+      const tableHeight = this.scrollable.clientHeight;
+      const tableWidth = this.scrollable.clientWidth;
+      const scrollbarHeight = Math.max(
+        0,
+        this.scrollable.offsetHeight - tableHeight
       );
-      this.dom.style.setProperty(
-        "--table-width",
-        `${this.scrollable?.clientWidth}px`
-      );
+
+      if (tableHeight !== this.lastTableHeight) {
+        this.lastTableHeight = tableHeight;
+        this.dom.style.setProperty("--table-height", `${tableHeight}px`);
+      }
+      if (tableWidth !== this.lastTableWidth) {
+        this.lastTableWidth = tableWidth;
+        this.dom.style.setProperty("--table-width", `${tableWidth}px`);
+      }
+      if (scrollbarHeight !== this.lastScrollbarHeight) {
+        this.lastScrollbarHeight = scrollbarHeight;
+        this.dom.style.setProperty(
+          "--table-scrollbar-height",
+          `${scrollbarHeight}px`
+        );
+      }
     } else {
+      this.lastTableHeight = null;
+      this.lastTableWidth = null;
+      this.lastScrollbarHeight = null;
       this.dom.style.removeProperty("--table-height");
       this.dom.style.removeProperty("--table-width");
+      this.dom.style.removeProperty("--table-scrollbar-height");
     }
   }
 
@@ -157,6 +284,22 @@ export class TableView extends ProsemirrorTableView {
 
   private scrollable: HTMLDivElement | null = null;
 
+  private scrollableResizeObserver: ResizeObserver | null = null;
+
+  private isScrollingScrollbar = false;
+
+  private lastShadowLeft: boolean | null = null;
+
+  private lastShadowRight: boolean | null = null;
+
+  private lastTableHeight: number | null = null;
+
+  private lastTableWidth: number | null = null;
+
+  private lastScrollbarHeight: number | null = null;
+
+  private stickyHeaderTimer: ReturnType<typeof setTimeout> | null = null;
+
   private scrollHandler: (() => void) | null = null;
 
   private resizeObserver: ResizeObserver | null = null;
@@ -173,7 +316,9 @@ export class TableView extends ProsemirrorTableView {
     }
 
     // Defer setup to ensure DOM is fully rendered
-    setTimeout(() => {
+    this.stickyHeaderTimer = setTimeout(() => {
+      this.stickyHeaderTimer = null;
+
       // Skip sticky header for nested tables
       if (this.dom.closest(`table .${EditorStyleHelper.table}`)) {
         return;
@@ -184,7 +329,7 @@ export class TableView extends ProsemirrorTableView {
         CSS.supports("animation-timeline", "view()");
 
       // The animation in CSS needs the range in which the header row moves.
-      if (this.supportsViewTimeline) {
+      if (this.supportsViewTimeline && typeof ResizeObserver !== "undefined") {
         this.resizeObserver = new ResizeObserver(() => {
           this.updateStickyHeaderRange();
         });
@@ -212,6 +357,11 @@ export class TableView extends ProsemirrorTableView {
   private cleanupStickyHeader() {
     if (!isBrowser) {
       return;
+    }
+
+    if (this.stickyHeaderTimer !== null) {
+      clearTimeout(this.stickyHeaderTimer);
+      this.stickyHeaderTimer = null;
     }
 
     if (this.scrollHandler) {

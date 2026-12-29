@@ -1,5 +1,5 @@
 ARG APP_PATH=/opt/outline
-FROM node:26.14.0 AS base
+FROM node:26.15.1 AS base
 
 ARG APP_PATH
 WORKDIR $APP_PATH
@@ -22,7 +22,9 @@ RUN yarn workspaces focus --production && \
   yarn cache clean
 
 # ---
-FROM node:26.14.0-slim AS runner
+FROM node:26.15.1-slim AS runner
+
+LABEL org.opencontainers.image.source="https://github.com/mickenkng/outline"
 
 ARG APP_PATH
 WORKDIR $APP_PATH
